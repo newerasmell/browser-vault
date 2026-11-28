@@ -2,10 +2,18 @@
 # from stack/.env) for local and cloud models.
 model_list:
   # Local: tools, classification, structured output, sensitive data.
+  # No "thinking" (Ollama think=false): answers in seconds, not minutes.
   - model_name: local-tools
     litellm_params:
       model: ollama_chat/qwen3.5:9b-q4_K_M
       api_base: http://host.docker.internal:11434
+      reasoning_effort: "none"
+  # Same model with thinking, for harder multi-step tasks (much slower).
+  - model_name: local-tools-think
+    litellm_params:
+      model: ollama_chat/qwen3.5:9b-q4_K_M
+      api_base: http://host.docker.internal:11434
+      reasoning_effort: "high"
   # Local: Bulgarian (BgGPT 3.0, INSAIT; `ollama cp` alias, see the guide).
   - model_name: local-bg
     litellm_params:
