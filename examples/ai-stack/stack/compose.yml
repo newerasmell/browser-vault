@@ -59,6 +59,9 @@ services:
       N8N_DIAGNOSTICS_ENABLED: "false"
       N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
       N8N_PERSONALIZATION_ENABLED: "false"
+      # Plain http on 127.0.0.1 (never leaves the Mac): Safari refuses
+      # n8n's secure-only cookie there.
+      N8N_SECURE_COOKIE: "false"
       GENERIC_TIMEZONE: Europe/Sofia
       TZ: Europe/Sofia
     volumes:
