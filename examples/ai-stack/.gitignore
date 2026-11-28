@@ -1,3 +1,4 @@
 stack/.env
 agents/work/*
 !agents/work/.gitkeep
+__pycache__/
