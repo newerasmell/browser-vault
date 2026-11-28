@@ -143,6 +143,35 @@ pub fn prepare(mnt: &Path) -> Result<()> {
     std::fs::write(&cmd, script)?;
     std::fs::set_permissions(&cmd, std::fs::Permissions::from_mode(0o700))?;
     crate::services::write_example(mnt)?;
+    docker_plugins(&home_dir(mnt).join("docker"))?;
+    Ok(())
+}
+
+/// Docker CLI plugins installed by Homebrew (`docker compose`, `buildx`).
+const DOCKER_PLUGIN_DIRS: [&str; 2] = [
+    "/opt/homebrew/lib/docker/cli-plugins",
+    "/usr/local/lib/docker/cli-plugins",
+];
+
+/// The vault's own Docker config (`DOCKER_CONFIG`) must name Homebrew's
+/// plugin folders, or `docker compose` is "not a docker command". Other
+/// settings (contexts Colima adds) are kept.
+fn docker_plugins(dir: &Path) -> Result<()> {
+    use serde_json::{json, Value};
+    std::fs::create_dir_all(dir)?;
+    let p = dir.join("config.json");
+    let mut cfg: Value = std::fs::read(&p)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| json!({}));
+    let Some(obj) = cfg.as_object_mut() else {
+        return Ok(());
+    };
+    if obj.contains_key("cliPluginsExtraDirs") {
+        return Ok(());
+    }
+    obj.insert("cliPluginsExtraDirs".into(), json!(DOCKER_PLUGIN_DIRS));
+    std::fs::write(&p, serde_json::to_vec_pretty(&cfg)?)?;
     Ok(())
 }
 
