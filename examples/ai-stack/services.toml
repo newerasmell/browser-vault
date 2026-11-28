@@ -1,0 +1,27 @@
+# AI stack of this workspace (Browser Vault, AI Vault phase 2).
+# Started top to bottom on unlock, stopped bottom to top on lock.
+# Everything (VM disk, containers, models, logs) stays in the vault.
+
+# Docker engine: a small Linux VM, its disk inside the vault.
+[[service]]
+name = "colima"
+start = 'colima start --cpu 4 --memory 4 --disk 40 --mount "$BV_WORKSPACE:w"'
+stop = "colima stop"
+ready = "docker info"
+timeout = 900
+
+# Local models on the Mac's GPU (Metal), listening on 127.0.0.1 only.
+# One model in memory at a time (24 GB Mac: model + Docker + macOS).
+[[service]]
+name = "ollama"
+start = "OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_NUM_PARALLEL=1 OLLAMA_KEEP_ALIVE=10m exec ollama serve"
+ready = "ollama list"
+
+# LiteLLM, Postgres + pgvector, n8n, Open WebUI (stack/compose.yml).
+# The first start downloads the images (a few GB).
+[[service]]
+name = "stack"
+start = "docker compose -f stack/compose.yml --env-file stack/.env up -d --wait"
+stop = "docker compose -f stack/compose.yml --env-file stack/.env down"
+ready = "curl -sf http://127.0.0.1:4000/health/liveliness"
+timeout = 1800

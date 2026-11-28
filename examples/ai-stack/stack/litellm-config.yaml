@@ -1,0 +1,32 @@
+# One OpenAI-compatible endpoint (http://127.0.0.1:4000, key LITELLM_MASTER_KEY
+# from stack/.env) for local and cloud models.
+model_list:
+  # Local: tools, classification, structured output, sensitive data.
+  - model_name: local-tools
+    litellm_params:
+      model: ollama_chat/qwen3.5:9b-q4_K_M
+      api_base: http://host.docker.internal:11434
+  # Local: Bulgarian (BgGPT 3.0, INSAIT; `ollama cp` alias, see the guide).
+  - model_name: local-bg
+    litellm_params:
+      model: ollama_chat/bggpt-12b
+      api_base: http://host.docker.internal:11434
+  # Local embeddings (multilingual) for pgvector.
+  - model_name: local-embed
+    litellm_params:
+      model: ollama/bge-m3
+      api_base: http://host.docker.internal:11434
+
+  # Cloud: complex tasks and quality Bulgarian writing. Keys in stack/.env.
+  # Check the providers' current model names before use.
+  - model_name: claude
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+  - model_name: deepseek
+    litellm_params:
+      model: deepseek/deepseek-chat
+      api_key: os.environ/DEEPSEEK_API_KEY
+
+litellm_settings:
+  drop_params: true

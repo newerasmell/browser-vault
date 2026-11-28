@@ -543,6 +543,16 @@ mod tests {
     }
 
     #[test]
+    fn the_ai_stack_example_parses() {
+        let s = parse(include_str!("../../../examples/ai-stack/services.toml")).unwrap();
+        assert_eq!(
+            s.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["colima", "ollama", "stack"]
+        );
+        assert!(s[1].stop.is_none() && s[0].stop.is_some() && s[2].stop.is_some());
+    }
+
+    #[test]
     fn bad_configs_are_refused() {
         for bad in [
             "[[service]]\nname = \"a/b\"\nstart = \"x\"",
