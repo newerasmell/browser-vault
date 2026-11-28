@@ -30,6 +30,16 @@ pub fn shell_command(mnt: &Path) -> PathBuf {
     mnt.join(".bv").join("shell.command")
 }
 
+/// PIDs of the login shells Terminal started to run [`shell_command`]
+/// (one per window, appended by the script itself).
+fn terminals_file(mnt: &Path) -> PathBuf {
+    mnt.join(".bv").join("terminals")
+}
+
+/// The part of [`shell_command`]'s path that shows up in the history of
+/// the login shell Terminal runs it from (`<path> ; exit;`).
+pub const SHELL_COMMAND_MARK: &str = "/.bv/shell.command";
+
 fn sh_quote(p: &Path) -> String {
     format!("'{}'", p.to_string_lossy().replace('\'', r"'\''"))
 }
@@ -81,23 +91,42 @@ pub fn prepare(mnt: &Path) -> Result<()> {
         rc.push_str(&format!("export {k}={}\n", sh_quote(v)));
     }
     rc.push_str("export SHELL_SESSIONS_DISABLE=1 LESSHISTFILE=-\n");
+    // Every command goes into the vault's history at once: a shell stopped
+    // at lock time cannot lose it.
+    rc.push_str("setopt INC_APPEND_HISTORY\n");
+    rc.push_str("(( SAVEHIST > 0 )) || SAVEHIST=10000\n(( HISTSIZE > 0 )) || HISTSIZE=10000\n");
     rc.push_str("cd \"$BV_WORKSPACE\" 2>/dev/null\n");
     std::fs::write(zdot.join(".zshrc"), rc)?;
     std::fs::write(
         zdot.join(".zshenv"),
         "export SHELL_SESSIONS_DISABLE=1\n[ -f \"$HOME/.zshenv\" ] && source \"$HOME/.zshenv\"\n",
     )?;
+    // Terminal runs this from the user's login shell (`<path> ; exit;`).
+    // The workspace shell is a grandchild so that neither this script nor
+    // its parent keeps the volume busy, and the chain ends with status 0:
+    // Terminal's default ("close if the shell exited cleanly") then closes
+    // the window when the vault is locked. The login shell's PID is kept so
+    // locking can wait for it to write its history, then remove our lines
+    // from it (see `traces::scrub_shell_history`).
     let mut script =
-        String::from("#!/bin/zsh\n# Workspace terminal (rewritten on every unlock).\n");
+        String::from("#!/bin/zsh -f\n# Workspace terminal (rewritten on every unlock).\n");
     for (k, v) in &env {
         script.push_str(&format!("export {k}={}\n", sh_quote(v)));
     }
     script.push_str("export SHELL_SESSIONS_DISABLE=1 LESSHISTFILE=-\n");
-    script.push_str("cd \"$BV_WORKSPACE\"\nclear\nexec /bin/zsh -i\n");
+    script.push_str(&format!(
+        "print -r -- $PPID >> {} 2>/dev/null\n",
+        sh_quote(&terminals_file(mnt))
+    ));
+    script.push_str(
+        "clear\ncd /\nexec /bin/zsh -fc '(cd \"$BV_WORKSPACE\" && exec /bin/zsh -i); exit 0'\n",
+    );
     let cmd = shell_command(mnt);
     std::fs::create_dir_all(cmd.parent().unwrap_or(mnt))?;
     std::fs::write(&cmd, script)?;
     std::fs::set_permissions(&cmd, std::fs::Permissions::from_mode(0o700))?;
+    // Windows of an earlier unlock are gone.
+    let _ = std::fs::remove_file(terminals_file(mnt));
     Ok(())
 }
 
@@ -126,6 +155,26 @@ pub fn open_terminal(mnt: &Path) -> Result<()> {
     }
 }
 
+/// Login shells of the workspace Terminal windows opened since unlock.
+pub fn terminal_shells(mnt: &Path) -> Vec<i32> {
+    std::fs::read_to_string(terminals_file(mnt))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .filter(|p: &i32| *p > 1)
+        .collect()
+}
+
+/// Wait up to `timeout` for `pids` to exit (a login shell writes its
+/// history as it exits).
+pub fn wait_exit(pids: &[i32], timeout: Duration) {
+    let start = Instant::now();
+    // SAFETY: kill(pid, 0) only checks that the process exists.
+    while pids.iter().any(|p| unsafe { libc::kill(*p, 0) } == 0) && start.elapsed() < timeout {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// PIDs (other than ours) with files open on the volume mounted at `mnt`.
 pub fn users(mnt: &Path) -> Vec<i32> {
     let Ok(out) = Command::new("/usr/sbin/lsof")
@@ -149,14 +198,31 @@ pub fn users(mnt: &Path) -> Vec<i32> {
 /// …) are never stopped: only what the user runs in the workspace
 /// (shells, editors, tools, apps). The volume is force-detached anyway.
 fn is_system_process(pid: i32) -> bool {
-    let exe = Command::new("/bin/ps")
+    is_system_path(&executable(pid))
+}
+
+fn executable(pid: i32) -> String {
+    Command::new("/bin/ps")
         .args(["-o", "comm=", "-p", &pid.to_string()])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    is_system_path(&exe)
+        .unwrap_or_default()
+}
+
+/// Interactive shells ignore SIGTERM; on SIGHUP (their terminal went away)
+/// they save their history and exit.
+fn is_shell(exe: &str) -> bool {
+    let name = exe
+        .rsplit('/')
+        .next()
+        .unwrap_or(exe)
+        .trim_start_matches('-');
+    matches!(
+        name,
+        "zsh" | "bash" | "sh" | "dash" | "ksh" | "tcsh" | "csh" | "fish"
+    )
 }
 
 fn is_system_path(exe: &str) -> bool {
@@ -172,15 +238,21 @@ fn is_system_path(exe: &str) -> bool {
         .any(|p| exe.starts_with(p))
 }
 
-/// Ask every process using the volume to quit (SIGTERM; shells and
-/// editors save and exit), wait up to `grace`, then SIGKILL the rest, so
-/// the volume can be detached. Returns how many were stopped.
+/// Ask every process using the volume to quit (SIGHUP for shells,
+/// SIGTERM for the rest: both save and exit), wait up to `grace`, then
+/// SIGKILL the rest, so the volume can be detached. Returns how many were
+/// stopped.
 pub fn close_users(mnt: &Path, grace: Duration) -> usize {
     let pids = users(mnt);
     for p in &pids {
+        let sig = if is_shell(&executable(*p)) {
+            libc::SIGHUP
+        } else {
+            libc::SIGTERM
+        };
         // SAFETY: plain kill(2) on PIDs lsof reported for this volume.
         unsafe {
-            libc::kill(*p, libc::SIGTERM);
+            libc::kill(*p, sig);
         }
     }
     let start = Instant::now();
@@ -217,6 +289,8 @@ mod tests {
         ] {
             assert!(!is_system_path(exe), "{exe}");
         }
+        assert!(is_shell("/bin/zsh") && is_shell("-zsh") && is_shell("bash"));
+        assert!(!is_shell("/usr/bin/vim") && !is_shell(""));
     }
 
     #[test]
@@ -237,6 +311,17 @@ mod tests {
         assert!(script.contains(r"mnt it'\''s"));
         let rc = std::fs::read_to_string(home_dir(&mnt).join("zdot/.zshrc")).unwrap();
         assert!(rc.find("source \"$HOME/.zshrc\"").unwrap() < rc.find("export HISTFILE").unwrap());
+        assert!(rc.contains("INC_APPEND_HISTORY"));
+        // The workspace shell runs neither in this script nor in its parent
+        // (so they do not hold the volume), and the chain exits cleanly.
+        assert!(script.contains("cd /\nexec /bin/zsh -fc"));
+        assert!(script.ends_with("exit 0'\n"));
+        assert!(shell_command(&mnt)
+            .to_string_lossy()
+            .ends_with(SHELL_COMMAND_MARK));
+        // Terminal windows of an earlier unlock are forgotten.
+        std::fs::write(terminals_file(&mnt), "123\nx\n1\n").unwrap();
+        assert_eq!(terminal_shells(&mnt), [123]);
         // Idempotent.
         prepare(&mnt).unwrap();
     }

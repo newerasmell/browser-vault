@@ -855,7 +855,9 @@ impl Store {
         // Shells, editors, Finder windows still using the volume (a
         // workspace has no app of its own to quit) would keep it busy.
         let mnt = self.mountpoint(id);
+        let mut terminals = vec![];
         if hdiutil::is_mounted(&mnt) {
+            terminals = crate::workspace::terminal_shells(&mnt);
             let n = crate::workspace::close_users(&mnt, std::time::Duration::from_secs(3));
             if n > 0 {
                 crate::trace::emit(&format!(
@@ -871,6 +873,12 @@ impl Store {
             "lock {id}: detach {}",
             if r.is_ok() { "ok" } else { "FAILED" }
         ));
+        // The workspace Terminal windows' login shells write the vault's
+        // path into the user's shell history as they exit; take it out.
+        if !terminals.is_empty() {
+            crate::workspace::wait_exit(&terminals, std::time::Duration::from_secs(3));
+            crate::traces::scrub_shell_history();
+        }
         r
     }
 

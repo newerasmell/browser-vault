@@ -42,7 +42,12 @@ fn main() {
     applog::set_enabled(app_state.settings().log_enabled());
     // Best effort, off the startup path: drop macOS's record of where this
     // app's download came from.
-    std::thread::spawn(vault_core::traces::scrub_download_records);
+    std::thread::spawn(|| {
+        vault_core::traces::scrub_download_records();
+        // Left by a workspace Terminal window closed after its lock (or
+        // a crash).
+        vault_core::traces::scrub_shell_history();
+    });
 
     let app = tauri::Builder::default()
         // First: a second launch hands over its arguments and exits before
