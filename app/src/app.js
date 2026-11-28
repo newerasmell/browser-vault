@@ -1184,6 +1184,12 @@ async function viewSettings(params) {
           try { await api('restart_services', { id: v.id }); toast(t('svc_restarted')); } catch (e) { toast(t('svc_restart_failed')); }
           busy = false; refresh();
         } }, busy ? t('svc_restarting') : t('svc_restart')))];
+      if (data && data.links && data.links.length) rows.push(h('div', { class: 'row wrap' },
+        data.links.map((l) => h('button', { class: 'btn sm', onclick: async () => {
+          try { await api('open_workspace_link', { id: v.id, url: l.url }); }
+          catch (e) { toast(e && e.code === 'browser_missing' ? t('svc_link_no_brave') : t('svc_link_failed')); }
+        } }, icon('globe', 'xs'), ' ', l.name)),
+        h('small', { class: 'muted' }, t('svc_links_hint'))));
       if (data && data.configError) rows.push(h('div', { class: 'callout warn' }, icon('alert', 'sm'), h('p', {}, t('svc_config_error'))));
       else if (data && !data.services.length) rows.push(h('small', { class: 'muted' }, t('svc_none')));
       else if (data) rows.push(h('div', { class: 'col' }, data.services.map((x) =>

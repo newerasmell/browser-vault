@@ -1,1 +1,3 @@
 stack/.env
+agents/work/*
+!agents/work/.gitkeep

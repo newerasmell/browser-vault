@@ -27,3 +27,13 @@ start = "docker compose -f stack/compose.yml --env-file stack/.env up -d --wait"
 stop = "docker compose -f stack/compose.yml --env-file stack/.env down"
 ready = "curl -sf http://127.0.0.1:4000/health/liveliness"
 timeout = 1800
+
+# Buttons on the vault's card: open in the workspace's own browser profile
+# (history, cookies and cache stay in the vault).
+[[link]]
+name = "Open WebUI"
+url = "http://127.0.0.1:3000"
+
+[[link]]
+name = "n8n"
+url = "http://127.0.0.1:5678"

@@ -140,6 +140,7 @@ fn main() {
             commands::open_vault_app,
             commands::open_workspace,
             commands::workspace_services,
+            commands::open_workspace_link,
             commands::restart_services,
             commands::move_app_into_vault,
             commands::remove_app_outside,

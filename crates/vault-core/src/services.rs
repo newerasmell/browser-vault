@@ -51,11 +51,21 @@ pub struct Service {
     pub timeout: Option<u64>,
 }
 
+/// A local web UI shown as a button (opens in the workspace browser).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Link {
+    pub name: String,
+    pub url: String,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
     #[serde(default)]
     service: Vec<Service>,
+    #[serde(default)]
+    link: Vec<Link>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -96,6 +106,12 @@ fn valid_name(n: &str) -> bool {
 /// Parse a `services.toml`. Names must be unique and plain (they become
 /// file names).
 pub fn parse(text: &str) -> Result<Vec<Service>> {
+    parse_all(text).map(|(s, _)| s)
+}
+
+/// Services and links. Links must be local addresses
+/// ([`crate::workspace::is_local_url`]) with a short name.
+pub fn parse_all(text: &str) -> Result<(Vec<Service>, Vec<Link>)> {
     let f: ConfigFile = toml::from_str(text).map_err(|_| Error::Invalid("services.toml"))?;
     let mut seen = std::collections::HashSet::new();
     for s in &f.service {
@@ -103,7 +119,22 @@ pub fn parse(text: &str) -> Result<Vec<Service>> {
             return Err(Error::Invalid("services.toml"));
         }
     }
-    Ok(f.service)
+    for l in &f.link {
+        let n = l.name.trim();
+        if n.is_empty() || n.chars().count() > 30 || !crate::workspace::is_local_url(&l.url) {
+            return Err(Error::Invalid("services.toml"));
+        }
+    }
+    Ok((f.service, f.link))
+}
+
+/// The links of a mounted workspace (none without a config file).
+pub fn links(mnt: &Path) -> Result<Vec<Link>> {
+    match fs::read_to_string(config_path(mnt)) {
+        Ok(t) => parse_all(&t).map(|(_, l)| l),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// The services of a mounted workspace (none without a config file).
@@ -139,6 +170,10 @@ const EXAMPLE: &str = r##"# Services of this workspace. They start in this order
 #             next service waits for it.
 #   timeout - seconds for `start` (with `stop`) or `ready` (default 300/120).
 #
+# Each [[link]] (name, url) is a button that opens a local web UI
+# (http://127.0.0.1:… only) in the workspace's own browser profile, whose
+# history and cookies stay in the vault.
+#
 # Remove the "# " in front of the lines to use the example below:
 # Docker engine (Colima), Ollama, and a compose stack (Postgres, n8n).
 # Install the tools first: brew install colima docker docker-compose ollama
@@ -159,6 +194,10 @@ const EXAMPLE: &str = r##"# Services of this workspace. They start in this order
 # name = "stack"
 # start = "docker compose -f stack/compose.yml up -d"
 # stop = "docker compose -f stack/compose.yml down"
+#
+# [[link]]
+# name = "Open WebUI"
+# url = "http://127.0.0.1:3000"
 "##;
 
 fn set_state(mnt: &Path, name: &str, state: &str, detail: &str) {
@@ -550,6 +589,25 @@ mod tests {
             ["colima", "ollama", "stack"]
         );
         assert!(s[1].stop.is_none() && s[0].stop.is_some() && s[2].stop.is_some());
+        let (_, links) =
+            parse_all(include_str!("../../../examples/ai-stack/services.toml")).unwrap();
+        assert_eq!(
+            links.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(),
+            ["Open WebUI", "n8n"]
+        );
+    }
+
+    #[test]
+    fn links_must_be_local() {
+        let ok = "[[link]]\nname = \"UI\"\nurl = \"http://127.0.0.1:3000\"\n";
+        assert_eq!(parse_all(ok).unwrap().1[0].url, "http://127.0.0.1:3000");
+        for bad in [
+            "[[link]]\nname = \"x\"\nurl = \"https://example.com\"",
+            "[[link]]\nname = \"\"\nurl = \"http://127.0.0.1\"",
+            "[[link]]\nname = \"x\"\nurl = \"http://127.0.0.1\"\nextra = 1",
+        ] {
+            assert!(parse_all(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -181,6 +181,69 @@ pub fn forget_terminals(mnt: &Path) {
     let _ = std::fs::remove_file(terminals_file(mnt));
 }
 
+/// The workspace's own browser profile (Brave): history, cookies and cache
+/// of the local web UIs (Open WebUI, n8n, …) stay in the vault.
+pub fn browser_dir(mnt: &Path) -> PathBuf {
+    home_dir(mnt).join("browser")
+}
+
+/// A local address: `http(s)://127.0.0.1|localhost|[::1]`, optional port
+/// and path. The workspace browser opens nothing else from the app.
+pub fn is_local_url(url: &str) -> bool {
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"));
+    let Some(rest) = rest else {
+        return false;
+    };
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if let Some(h) = host_port.strip_prefix('[') {
+        match h.split_once(']') {
+            Some((h, tail)) if tail.is_empty() || tail.starts_with(':') => h,
+            _ => return false,
+        }
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    let port_ok = match host_port.rsplit_once(':') {
+        Some((_, p)) if !host_port.ends_with(']') => !p.is_empty() && p.parse::<u16>().is_ok(),
+        _ => true,
+    };
+    port_ok && matches!(host, "127.0.0.1" | "localhost" | "::1")
+}
+
+/// Arguments for the workspace browser: its own profile and cache in the
+/// vault, no first-run pages, no sync, no crash dumps, and `url`.
+pub fn browser_args(mnt: &Path, url: &str) -> Vec<std::ffi::OsString> {
+    let mut user_data = std::ffi::OsString::from("--user-data-dir=");
+    user_data.push(browser_dir(mnt));
+    let mut cache = std::ffi::OsString::from("--disk-cache-dir=");
+    cache.push(home_dir(mnt).join("browser-cache"));
+    vec![
+        user_data,
+        cache,
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        "--disable-sync".into(),
+        "--disable-crash-reporter".into(),
+        "--disable-breakpad".into(),
+        url.into(),
+    ]
+}
+
+/// Open a local web UI in the workspace browser (a running one gets a new
+/// tab). Locking closes it with everything else that uses the volume.
+pub fn open_browser(mnt: &Path, url: &str) -> Result<()> {
+    if !is_local_url(url) {
+        return Err(crate::error::Error::Invalid("not a local address"));
+    }
+    let bin = crate::browser::detect(crate::browser::Browser::Brave)
+        .ok_or(crate::error::Error::BrowserMissing)?;
+    std::fs::create_dir_all(browser_dir(mnt))?;
+    crate::browser::launch_app(&bin, browser_args(mnt, url), vec![])?;
+    Ok(())
+}
+
 /// Show the project folder in the Finder.
 pub fn open_folder(mnt: &Path) {
     let _ = Command::new("/usr/bin/open")
@@ -342,6 +405,37 @@ mod tests {
         }
         assert!(is_shell("/bin/zsh") && is_shell("-zsh") && is_shell("bash"));
         assert!(!is_shell("/usr/bin/vim") && !is_shell(""));
+    }
+
+    #[test]
+    fn only_local_addresses_open_in_the_workspace_browser() {
+        for ok in [
+            "http://127.0.0.1:3000",
+            "http://localhost:5678/home",
+            "https://127.0.0.1",
+            "http://[::1]:8080/x?y#z",
+            "http://127.0.0.1:4000/ui",
+        ] {
+            assert!(is_local_url(ok), "{ok}");
+        }
+        for bad in [
+            "https://example.com",
+            "http://127.0.0.1.evil.com",
+            "http://localhost.evil.com:80",
+            "http://127.0.0.1:99999",
+            "http://127.0.0.1:",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "http://evil.com/?127.0.0.1",
+            "http://user@evil.com",
+            "",
+        ] {
+            assert!(!is_local_url(bad), "{bad}");
+        }
+        let mnt = Path::new("/v/mnt");
+        let args = browser_args(mnt, "http://127.0.0.1:3000");
+        assert_eq!(args[0], "--user-data-dir=/v/mnt/.home/browser");
+        assert_eq!(args.last().unwrap(), "http://127.0.0.1:3000");
     }
 
     #[test]

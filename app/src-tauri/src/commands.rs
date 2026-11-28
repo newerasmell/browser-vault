@@ -787,10 +787,41 @@ pub async fn workspace_services(app: AppHandle, id: String) -> CmdResult<Value> 
         if b != Browser::Workspace {
             return Err(CmdError::invalid());
         }
-        Ok(match vault_core::services::status(&mnt) {
-            Ok(list) => json!({ "services": list, "configError": false }),
-            Err(_) => json!({ "services": [], "configError": true }),
-        })
+        Ok(
+            match (
+                vault_core::services::status(&mnt),
+                vault_core::services::links(&mnt),
+            ) {
+                (Ok(list), Ok(links)) => {
+                    json!({ "services": list, "links": links, "configError": false })
+                }
+                _ => json!({ "services": [], "links": [], "configError": true }),
+            },
+        )
+    })
+    .await
+}
+
+/// Open one of the workspace's links (services.toml) in its own browser
+/// profile. Only a URL listed there is opened (`browser_missing` without
+/// Brave).
+#[tauri::command]
+pub async fn open_workspace_link(app: AppHandle, id: String, url: String) -> CmdResult<Value> {
+    blocking(move || {
+        let st = state::get(&app);
+        let (b, mnt) = open_vault(&st, &id)?;
+        if b != Browser::Workspace {
+            return Err(CmdError::invalid());
+        }
+        let listed = vault_core::services::links(&mnt)
+            .unwrap_or_default()
+            .iter()
+            .any(|l| l.url == url);
+        if !listed {
+            return Err(CmdError::invalid());
+        }
+        vault_core::workspace::open_browser(&mnt, &url)?;
+        Ok(json!(OK))
     })
     .await
 }

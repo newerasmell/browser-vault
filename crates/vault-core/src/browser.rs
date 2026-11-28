@@ -512,7 +512,19 @@ pub fn launch_with(
     if portable_keys && browser.is_chromium() {
         args.push(crate::portable::MOCK_KEYCHAIN_FLAG.into());
     }
-    let env = launch_env(browser);
+    launch_app(binary, args, launch_env(browser))
+}
+
+/// Start `binary` with `args`: through the platform launcher when one is
+/// set (the app is then its own process for macOS), else as our child.
+pub fn launch_app(
+    binary: &Path,
+    args: Vec<OsString>,
+    env: Vec<(&'static str, &'static str)>,
+) -> Result<Launched> {
+    if !binary.is_file() {
+        return Err(Error::BrowserMissing);
+    }
     let app_bundle = binary
         .ancestors()
         .find(|p| p.extension().is_some_and(|e| e == "app"))
