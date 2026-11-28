@@ -1194,7 +1194,8 @@ async function viewSettings(params) {
     };
     const refresh = async () => {
       if (!box.isConnected && data) { clearInterval(timer); return; }
-      try { data = await api('workspace_services', { id: v.id }); } catch (e) { clearInterval(timer); return; }
+      try { data = await api('workspace_services', { id: v.id }); }
+      catch (e) { clearInterval(timer); box.remove(); return; }
       paint();
     };
     paint(); refresh();
@@ -1403,6 +1404,14 @@ async function viewSettings(params) {
       h('h3', {}, t('limits_title')),
       h('ul', { class: 'limits' }, t('limits').map((l, i) => h('li', { class: i === 0 ? 'good' : '' }, icon(i === 0 ? 'check' : 'alert', 'sm'), l))));
   }
+
+  // Lock/unlock (tray, triggers, another window) changes the cards: reload
+  // them, unless the user is in the middle of something on another tab.
+  cleanup.push(on('vaults_changed', async () => {
+    const fresh = await api('list_vaults');
+    vaults.splice(0, vaults.length, ...fresh);
+    if (tab === 'vaults') render();
+  }));
 
   await render();
   return el;
