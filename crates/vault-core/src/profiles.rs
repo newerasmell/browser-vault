@@ -139,6 +139,7 @@ impl Roots {
             Browser::Slack => "com.tinyspeck.slackmacgap.savedState",
             Browser::Vm => "com.parallels.desktop.console.savedState",
             Browser::Obsidian => "md.obsidian.savedState",
+            Browser::Workspace => "local.workspace.none.savedState",
         };
         self.home
             .join("Library/Saved Application State")
@@ -218,7 +219,7 @@ pub fn detect_profiles_in(roots: &Roots, browser: Browser) -> Result<Vec<Detecte
             }
         }
         // Nothing to import: these start with a fresh sign-in.
-        Browser::WhatsApp | Browser::Slack => {}
+        Browser::WhatsApp | Browser::Slack | Browser::Workspace => {}
         // Each note folder the regular Obsidian lists.
         Browser::Obsidian => {
             for path in crate::obsidian::known_vaults(&roots.obsidian_config()) {
@@ -424,6 +425,8 @@ pub fn regular_running_in(browser: Browser, ps: &str) -> bool {
         Browser::Slack => "/Contents/MacOS/Slack",
         Browser::Vm => "/Contents/MacOS/prl_client_app",
         Browser::Obsidian => "/Contents/MacOS/Obsidian",
+        // Never "running" outside a vault: nothing to wait for.
+        Browser::Workspace => "/nonexistent/workspace",
     };
     ps.lines().any(|line| {
         let line = line.trim();
@@ -486,7 +489,7 @@ fn key_files(browser: Browser) -> &'static [&'static str] {
         Browser::Telegram => &["key_datas"],
         Browser::WhatsApp | Browser::Slack => &[],
         Browser::Vm => &["config.pvs"],
-        Browser::Obsidian => &[],
+        Browser::Obsidian | Browser::Workspace => &[],
     }
 }
 
@@ -502,6 +505,7 @@ pub fn import_destination(browser: Browser, mnt: &Path) -> PathBuf {
         // Set per VM in `import_with_hook` (the bundle keeps its name).
         Browser::Vm => browser::profile_dir(mnt),
         Browser::Obsidian => crate::obsidian::notes_dir(mnt),
+        Browser::Workspace => crate::workspace::project_dir(mnt),
     }
 }
 
@@ -528,7 +532,10 @@ pub(crate) fn import_with_hook(
     notify: Notify<'_>,
     after_copy: &dyn Fn(&Path),
 ) -> Result<Original> {
-    if matches!(browser, Browser::WhatsApp | Browser::Slack) {
+    if matches!(
+        browser,
+        Browser::WhatsApp | Browser::Slack | Browser::Workspace
+    ) {
         return Err(Error::Invalid(ERR_NO_IMPORT));
     }
     if profile_id == ALL_PROFILES && browser != Browser::Brave {
@@ -1013,7 +1020,9 @@ pub fn targets(roots: &Roots, browser: Browser, profile_id: &str) -> Result<Clea
                 saved_state,
             })
         }
-        Browser::WhatsApp | Browser::Slack => Err(Error::Invalid(ERR_NO_IMPORT)),
+        Browser::WhatsApp | Browser::Slack | Browser::Workspace => {
+            Err(Error::Invalid(ERR_NO_IMPORT))
+        }
         Browser::Obsidian => {
             let dir = PathBuf::from(profile_id);
             if !crate::obsidian::known_vaults(&roots.obsidian_config()).contains(&dir) {
@@ -1198,7 +1207,11 @@ pub fn cleanup_original(
         Browser::Brave => brave_forget_profiles(roots, &ids)?,
         Browser::Firefox => firefox_forget_profile(roots, &o.profile_id)?,
         // No profile list to edit.
-        Browser::Telegram | Browser::WhatsApp | Browser::Slack | Browser::Vm => {}
+        Browser::Telegram
+        | Browser::WhatsApp
+        | Browser::Slack
+        | Browser::Vm
+        | Browser::Workspace => {}
         Browser::Obsidian => {
             crate::obsidian::forget_vault(&roots.obsidian_config(), Path::new(&o.profile_id))?
         }

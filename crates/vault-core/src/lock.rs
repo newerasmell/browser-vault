@@ -58,6 +58,8 @@ fn saved_state_bundle(browser: Browser) -> &'static str {
         Browser::Slack => "com.tinyspeck.slackmacgap",
         Browser::Vm => "com.parallels.desktop.console",
         Browser::Obsidian => "md.obsidian",
+        // Nothing shared to clean (Terminal and Finder are the user's own).
+        Browser::Workspace => "local.workspace.none",
     }
 }
 

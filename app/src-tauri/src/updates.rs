@@ -29,6 +29,7 @@ fn display(b: Browser) -> &'static str {
         Browser::Slack => "Slack",
         Browser::Obsidian => "Obsidian",
         Browser::Vm => "Parallels Desktop",
+        Browser::Workspace => "Workspace",
     }
 }
 

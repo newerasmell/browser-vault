@@ -130,6 +130,7 @@ textarea.input { height: auto; padding: 8px 10px; resize: none; }
 .badge-telegram { background: linear-gradient(140deg, #3fb6f0, #1f7fc4); }
 .badge-whatsapp { background: linear-gradient(140deg, #4fd57a, #1e9e57); }
 .badge-obsidian { background: linear-gradient(140deg, #9a7bf0, #5b3fc4); }
+.badge-workspace { background: linear-gradient(140deg, #5c6b7a, #2f3a45); }
 .badge-vm { background: linear-gradient(140deg, #e8483b, #a81f1f); }
 .badge-slack { background: linear-gradient(140deg, #8a4fb3, #4a1d5e); }
 .badge-unknown { background: var(--muted, #8a8f98); }

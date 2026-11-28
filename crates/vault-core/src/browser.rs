@@ -29,6 +29,9 @@ pub enum Browser {
     /// Obsidian notes (obsidian.md, `md.obsidian`, Electron; see
     /// `obsidian.rs`).
     Obsidian,
+    /// A whole project folder with its tools' state (see `workspace.rs`);
+    /// no app of its own.
+    Workspace,
 }
 
 impl Browser {
@@ -41,6 +44,7 @@ impl Browser {
             Browser::Slack => "slack",
             Browser::Vm => "vm",
             Browser::Obsidian => "obsidian",
+            Browser::Workspace => "workspace",
         }
     }
 
@@ -70,6 +74,7 @@ impl Browser {
             "slack" => Some(Browser::Slack),
             "vm" => Some(Browser::Vm),
             "obsidian" => Some(Browser::Obsidian),
+            "workspace" => Some(Browser::Workspace),
             _ => None,
         }
     }
@@ -83,6 +88,8 @@ impl Browser {
             Browser::Slack => ("Slack.app", "Slack"),
             Browser::Vm => ("Parallels Desktop.app", "prl_client_app"),
             Browser::Obsidian => ("Obsidian.app", "Obsidian"),
+            // Opens in the Finder (always there; see `detect`).
+            Browser::Workspace => ("Finder.app", "Finder"),
         }
     }
 
@@ -94,6 +101,7 @@ impl Browser {
             Browser::Slack => "https://slack.com/downloads/mac",
             Browser::Vm => "https://www.parallels.com/products/desktop/",
             Browser::Obsidian => "https://obsidian.md/download",
+            Browser::Workspace => "",
         }
     }
 }
@@ -114,6 +122,7 @@ pub fn required_bundle_id(browser: Browser) -> Option<&'static str> {
         Browser::Slack => Some("com.tinyspeck.slackmacgap"),
         Browser::Vm => Some("com.parallels.desktop.console"),
         Browser::Obsidian => Some("md.obsidian"),
+        Browser::Workspace => None,
         Browser::Brave | Browser::Firefox | Browser::WhatsApp => None,
     }
 }
@@ -169,6 +178,10 @@ pub fn app_is_usable(browser: Browser, app: &Path) -> bool {
 
 /// Auto-detect in `/Applications`, then `~/Applications` (SPEC §5).
 pub fn detect(browser: Browser) -> Option<PathBuf> {
+    if browser == Browser::Workspace {
+        let finder = Path::new("/System/Library/CoreServices/Finder.app");
+        return Some(binary_in_app(browser, finder)).filter(|b| b.is_file());
+    }
     let (app, _) = browser.bundle();
     let mut roots = vec![PathBuf::from("/Applications")];
     if let Some(home) = std::env::var_os("HOME") {
@@ -287,6 +300,7 @@ pub fn launch_args(browser: Browser, mnt: &Path) -> Result<Vec<OsString>> {
         // Electron: user data (session, cache, logs, Crashpad) follows
         // Chromium's --user-data-dir.
         Browser::Slack | Browser::Obsidian => Ok(vec![user_data()]),
+        Browser::Workspace => Ok(vec![]),
         // Started through prlctl, not with arguments (see `vm.rs`).
         Browser::Vm => Ok(vec![]),
     }
@@ -424,6 +438,8 @@ pub enum Launched {
     /// A Parallels VM: no process of ours to watch; its state comes from
     /// `prlctl status`.
     Vm { prlctl: PathBuf, uuid: String },
+    /// A workspace: nothing to watch; "exits" when the volume is gone.
+    Mount(PathBuf),
 }
 
 impl Launched {
@@ -431,7 +447,7 @@ impl Launched {
         match self {
             Launched::Child(c) => c.id(),
             Launched::Pid(p) => *p,
-            Launched::Vm { .. } => 0,
+            Launched::Vm { .. } | Launched::Mount(_) => 0,
         }
     }
 
@@ -452,6 +468,11 @@ impl Launched {
             Launched::Pid(p) => {
                 while is_alive(p as i32) {
                     sleep(Duration::from_millis(500));
+                }
+            }
+            Launched::Mount(mnt) => {
+                while crate::hdiutil::is_mounted(&mnt) {
+                    sleep(Duration::from_secs(3));
                 }
             }
             // Down (suspended or shut down) on two checks in a row.
@@ -718,6 +739,7 @@ mod tests {
             Browser::Slack,
             Browser::Vm,
             Browser::Obsidian,
+            Browser::Workspace,
         ] {
             assert_eq!(Browser::parse(b.as_str()), Some(b));
         }

@@ -70,7 +70,8 @@ const mock = {
     whatsapp: { found: true, path: '/Applications/Brave Browser.app' },
     slack: { found: true, path: '/Applications/Slack.app' },
     vm: { found: true, path: '/Applications/Parallels Desktop.app' },
-    obsidian: { found: true, path: '/Applications/Obsidian.app' }
+    obsidian: { found: true, path: '/Applications/Obsidian.app' },
+    workspace: { found: true, path: '/System/Library/CoreServices/Finder.app' }
   }),
   open_window: async ({ view, params }) => {
     location.hash = view + (params ? '?' + new URLSearchParams(params) : '');
@@ -79,6 +80,7 @@ const mock = {
   focus_browser: async () => {},
   install_update: async () => null,
   pick_vm: async () => null,
+  open_workspace: async () => ({ ok: true }),
   app_version_status: async () => ({ old: '157.1.99.57', new: '158.1.100.58' }),
   open_vault_app: async () => ({ ok: true }),
   set_unlock_group: async ({ ids }) => { settings.unlockGroup = ids; return structuredClone(settings); },

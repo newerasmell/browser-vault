@@ -128,6 +128,7 @@ fn main() {
             commands::unlock_group,
             commands::app_version_status,
             commands::open_vault_app,
+            commands::open_workspace,
             commands::move_app_into_vault,
             commands::remove_app_outside,
             commands::detect_profiles,

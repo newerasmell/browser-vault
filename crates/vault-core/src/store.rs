@@ -684,6 +684,10 @@ impl Store {
         unlocked: &Unlocked,
         binary: Option<&Path>,
     ) -> Option<(String, String)> {
+        // A workspace opens in the Finder, which updates with macOS.
+        if unlocked.header.meta().ok()?.browser == Browser::Workspace {
+            return None;
+        }
         let now = browser::app_version(&self.app_to_run(unlocked, binary)?)?;
         let last = fs::read_to_string(Self::app_version_file(&unlocked.mountpoint)).ok()?;
         let last = last.trim().to_string();
@@ -702,8 +706,9 @@ impl Store {
         if !allow_version_change && self.app_version_change(unlocked, binary).is_some() {
             return Err(Error::AppVersionChanged);
         }
-        let version = self
-            .app_to_run(unlocked, binary)
+        let version = (unlocked.header.meta()?.browser != Browser::Workspace)
+            .then(|| self.app_to_run(unlocked, binary))
+            .flatten()
             .and_then(|a| browser::app_version(&a));
         let launched = self.launch(unlocked, binary)?;
         if let Some(v) = version {
@@ -722,6 +727,11 @@ impl Store {
         let browser = meta.browser;
         if browser == Browser::Vm {
             return self.launch_vm(unlocked, binary);
+        }
+        if browser == Browser::Workspace {
+            crate::workspace::prepare(&unlocked.mountpoint)?;
+            crate::workspace::open_folder(&unlocked.mountpoint);
+            return Ok(browser::Launched::Mount(unlocked.mountpoint.clone()));
         }
         // The vault's own copy of the app wins over the installed one.
         let bin = match (browser::vault_binary(browser, &unlocked.mountpoint), binary) {
@@ -841,6 +851,17 @@ impl Store {
             let killed = browser::terminate(pid, browser::TERMINATE_GRACE);
             crate::trace::emit(&format!("lock {id}: browser stopped (forced: {killed})"));
             let _ = fs::remove_file(self.pid_path(id));
+        }
+        // Shells, editors, Finder windows still using the volume (a
+        // workspace has no app of its own to quit) would keep it busy.
+        let mnt = self.mountpoint(id);
+        if hdiutil::is_mounted(&mnt) {
+            let n = crate::workspace::close_users(&mnt, std::time::Duration::from_secs(3));
+            if n > 0 {
+                crate::trace::emit(&format!(
+                    "lock {id}: closed {n} process(es) using the volume"
+                ));
+            }
         }
         // The vault's own app copies leave LaunchServices' database before
         // their volume goes away.

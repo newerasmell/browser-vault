@@ -40,11 +40,11 @@ const ICONS = {
 const icon = (name, cls = '') =>
   h('span', { class: 'ico ' + cls, svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>` });
 
-const BROWSERS = { brave: 'Brave', firefox: 'Firefox', telegram: 'Telegram', whatsapp: 'WhatsApp', slack: 'Slack', vm: 'Parallels VM', obsidian: 'Obsidian' };
+const BROWSERS = { brave: 'Brave', firefox: 'Firefox', telegram: 'Telegram', whatsapp: 'WhatsApp', slack: 'Slack', vm: 'Parallels VM', obsidian: 'Obsidian', workspace: 'Workspace' };
 // Kinds that run inside another installed app (WhatsApp Web runs in Brave).
 const ENGINE = { whatsapp: 'brave' };
 // Kinds that start with a fresh sign-in (nothing to import).
-const NO_IMPORT = new Set(['whatsapp', 'slack']);
+const NO_IMPORT = new Set(['whatsapp', 'slack', 'workspace']);
 // Kinds that only make sense with an import (the VM is moved into the vault).
 const IMPORT_REQUIRED = new Set(['vm']);
 const fmtSize = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB');
@@ -644,7 +644,9 @@ async function viewWizard() {
           } }, t('choose'))),
         w.importProfile && w.importProfileId === ALL_PROFILES &&
           h('small', { class: 'muted block', style: 'padding:0 12px 10px;margin-top:-4px' }, t('import_all_hint', { browser: BROWSERS[w.browser] }))),
-      w.browser === 'obsidian'
+      w.browser === 'workspace'
+        ? h('div', { class: 'callout' }, icon('alert', 'sm'), h('p', {}, h('strong', {}, t('ws_note_title')), ' ', t('ws_note_body')))
+        : w.browser === 'obsidian'
         ? h('div', { class: 'callout' }, icon('alert', 'sm'), h('p', {}, h('strong', {}, t('obs_note_title')), ' ', t('obs_note_body')))
         : w.browser === 'vm'
         ? h('div', { class: 'callout' }, icon('alert', 'sm'), h('p', {}, h('strong', {}, t(choices.length ? 'vm_note_title' : 'vm_none_title')), ' ', t(choices.length ? 'vm_note_body' : 'vm_none_body')))
@@ -1168,7 +1170,7 @@ async function viewSettings(params) {
   // The app itself inside the vault (only while unlocked).
   function appBlock(v) {
     // WhatsApp runs in the shared Brave: never offer to move or remove it here.
-    if (v.status !== 'unlocked' || v.appInVault == null || !BROWSERS[v.browser] || ENGINE[v.browser] || v.browser === 'vm') return null;
+    if (v.status !== 'unlocked' || v.appInVault == null || !BROWSERS[v.browser] || ENGINE[v.browser] || v.browser === 'vm' || v.browser === 'workspace') return null;
     const app = BROWSERS[v.browser];
     // Browsers are also used for normal browsing: removing one needs a second, explicit click.
     const isBrowser = v.browser === 'brave' || v.browser === 'firefox';
@@ -1314,6 +1316,10 @@ async function viewSettings(params) {
             const next = await api('set_unlock_group', { ids });
             s.unlockGroup = next.unlockGroup; toast(t('saved'));
           }, t('group_member_hint'))),
+        v.browser === 'workspace' && v.status === 'unlocked' && h('div', { class: 'row' },
+          h('button', { class: 'btn sm', onclick: () => api('open_workspace', { id: v.id, what: 'terminal' }) }, t('ws_terminal')),
+          h('button', { class: 'btn sm ghost', onclick: () => api('open_workspace', { id: v.id, what: 'folder' }) }, t('ws_folder')),
+          h('small', { class: 'muted' }, t('ws_terminal_hint'))),
         appBlock(v),
         backupBlock(v));
     }));

@@ -196,7 +196,7 @@ pub async fn move_app_into_vault(app: AppHandle, id: String) -> CmdResult<Value>
         let (b, mnt) = open_vault(&st, &id)?;
         // WhatsApp runs in the shared Brave; a VM vault holds the VM, not
         // Parallels itself.
-        if b.engine() != b || b == Browser::Vm {
+        if b.engine() != b || matches!(b, Browser::Vm | Browser::Workspace) {
             return Err(CmdError::invalid());
         }
         let src = browser_binary(&st, b)
@@ -227,7 +227,7 @@ pub async fn remove_app_outside(app: AppHandle, id: String) -> CmdResult<Value> 
         let (b, mnt) = open_vault(&st, &id)?;
         // WhatsApp runs in the shared Brave; a VM vault holds the VM, not
         // Parallels itself.
-        if b.engine() != b || b == Browser::Vm {
+        if b.engine() != b || matches!(b, Browser::Vm | Browser::Workspace) {
             return Err(CmdError::invalid());
         }
         if browser::vault_binary(b, &mnt).is_none() {
@@ -310,6 +310,7 @@ pub async fn detect_browsers(app: AppHandle) -> Value {
         "slack": one(Browser::Slack),
         "vm": one(Browser::Vm),
         "obsidian": one(Browser::Obsidian),
+        "workspace": one(Browser::Workspace),
     })
 }
 
@@ -736,6 +737,27 @@ pub fn app_version_status(app: AppHandle, id: String) -> CmdResult<Value> {
             None => Value::Null,
         },
     )
+}
+
+/// Workspace vaults: open a Terminal with the workspace environment
+/// (`what` = "terminal") or the project folder (`what` = "folder").
+#[tauri::command]
+pub async fn open_workspace(app: AppHandle, id: String, what: String) -> CmdResult<Value> {
+    blocking(move || {
+        let st = state::get(&app);
+        let (b, mnt) = open_vault(&st, &id)?;
+        if b != Browser::Workspace {
+            return Err(CmdError::invalid());
+        }
+        vault_core::workspace::prepare(&mnt)?;
+        match what.as_str() {
+            "terminal" => vault_core::workspace::open_terminal(&mnt)?,
+            "folder" => vault_core::workspace::open_folder(&mnt),
+            _ => return Err(CmdError::invalid()),
+        }
+        Ok(json!(OK))
+    })
+    .await
 }
 
 /// Start an open vault's app (after the user accepted a version change).

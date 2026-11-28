@@ -279,3 +279,12 @@ BVAULT_HOME=/tmp/bv npx @tauri-apps/cli@2 dev   # отделна папка за
 - Всеки сейф пази версията на приложението, с което е пускан последно (`<mnt>/.bv/app-version`, вътре в сейфа). При отключване, ако основната версия е различна (напр. Brave 157 → 158), приложението **не се пуска**: сейфът остава отворен и прозорецът пита „Заключи и направи бекъп“ / „Заключи, не отваряй“ / „Отвори въпреки това“ (`Store::launch_guarded`, `app_version_status`, `open_vault_app`). Първото пускане само записва версията.
 - `updates.rs`: при старт и на всеки 3 часа сравнява инсталираните версии (Brave, Firefox, Telegram, Slack, Obsidian, Parallels) с последно видените (`settings.seenVersions`) и при нова основна версия показва известие (не в призрачен режим).
 - Самото обновяване на Brave не може да се забрани официално; за Brave 1.99: `0.0.0.0 updates.bravesoftware.com` в `/etc/hosts` + `AutoUpdateCheckPeriodMinutes 0`.
+
+## Работно пространство (AI Vault, фаза 1)
+
+- Тип `workspace`: без собствено приложение. Вътре: `workspace/` (проектът, отваря се във Finder при отключване), `.home/` (история и данни на инструментите), `.bv/shell.command`.
+- „Open Terminal“: zsh с `HISTFILE`, `ZDOTDIR`, `CLAUDE_CONFIG_DIR`, `XDG_*`, `DOCKER_CONFIG`, `LIMA_HOME`, `COLIMA_HOME`, `OLLAMA_MODELS`, npm/pip кешове и REPL истории в сейфа; `SHELL_SESSIONS_DISABLE=1` (без `~/.zsh_sessions`). Собственият `~/.zshrc` се зарежда, след него пътищата се задават наново.
+- Сейфът стои отворен до заключване (няма процес за следене). При заключване (за всички видове) процесите, които ползват тома (`lsof -t`), получават SIGTERM, след 3 s SIGKILL; системните (Finder, Terminal, mds, …) не се пипат.
+- Без защитата за версии (Finder се обновява с macOS). Без импорт.
+- `tools/leakcheck.sh start|report`: списък на файловете в `~`, променени по време на работа извън сейфа. Първо контролен опит без сейфа (фонов шум на macOS).
+- Известна следа за проверка: Terminal може да пази текста на прозорците в `~/Library/Saved Application State/com.apple.Terminal.savedState`.
