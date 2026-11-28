@@ -104,7 +104,8 @@ fn m1_brave_acceptance() {
     std::thread::sleep(Duration::from_secs(1));
 
     let u = s.unlock(&id, Credential::Password(PW), &devs()).unwrap();
-    let mut child = s.launch(&u, Some(&brave)).unwrap();
+    let child = s.launch(&u, Some(&brave)).unwrap();
+    let pid = child.id();
     std::thread::sleep(Duration::from_secs(10));
     assert!(
         u.mountpoint.join("profile/Default").is_dir(),
@@ -115,9 +116,9 @@ fn m1_brave_acceptance() {
     drop(u);
 
     s.lock(&id).unwrap();
-    let _ = child.wait();
+    child.wait();
     assert!(!hdiutil::is_mounted(&mnt));
-    assert!(!browser::is_alive(child.id() as i32));
+    assert!(!browser::is_alive(pid as i32));
 
     // Nothing new from the vault profile under the regular Brave locations.
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
@@ -177,7 +178,8 @@ fn m5_firefox_acceptance() {
         )),
         "{user_js}"
     );
-    let mut child = s.launch(&u, Some(&firefox)).unwrap();
+    let child = s.launch(&u, Some(&firefox)).unwrap();
+    let pid = child.id();
     std::thread::sleep(Duration::from_secs(15));
     assert!(
         u.mountpoint.join("profile/prefs.js").is_file(),
@@ -195,9 +197,9 @@ fn m5_firefox_acceptance() {
     drop(u);
 
     s.lock(&id).unwrap();
-    let _ = child.wait();
+    child.wait();
     assert!(!hdiutil::is_mounted(&mnt));
-    assert!(!browser::is_alive(child.id() as i32));
+    assert!(!browser::is_alive(pid as i32));
     let ps = Command::new("ps")
         .args(["-axo", "command="])
         .output()

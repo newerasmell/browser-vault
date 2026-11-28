@@ -128,7 +128,7 @@ fn meta_of(s: &Store, id: &str) -> vault_core::header::Meta {
 fn review_and_delete(s: &Store, roots: &Roots, id: &str, bin: &Path, check: impl Fn(&Path)) {
     let mut u = s.unlock(id, Credential::Password(PW), &devs()).unwrap();
     check(&u.mountpoint);
-    let mut child = s.launch(&u, Some(bin)).unwrap();
+    let child = s.launch(&u, Some(bin)).unwrap();
     std::thread::sleep(Duration::from_secs(10));
     assert!(
         !profiles::regular_browser_running(u.header.meta().unwrap().browser),
@@ -140,7 +140,7 @@ fn review_and_delete(s: &Store, roots: &Roots, id: &str, bin: &Path, check: impl
         Err(Error::NotReviewed)
     ));
     s.close(u).unwrap();
-    let _ = child.wait();
+    child.wait();
     assert!(meta_of(s, id).original.unwrap().reviewed);
 
     let mut u = s.unlock(id, Credential::Password(PW), &devs()).unwrap();
