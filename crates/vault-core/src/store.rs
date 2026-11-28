@@ -174,8 +174,58 @@ impl Store {
         self.vault_dir(id).join("image.sparsebundle")
     }
 
+    /// Where vault `id` is (or would be) mounted: `<root>/mnt/<id>`, or,
+    /// for a workspace, the short directory that path links to (see
+    /// [`Store::use_short_mountpoint`]).
     pub fn mountpoint(&self, id: &str) -> PathBuf {
-        self.root.join("mnt").join(id)
+        let p = self.root.join("mnt").join(id);
+        match fs::read_link(&p) {
+            Ok(target) if target.is_absolute() => target,
+            _ => p,
+        }
+    }
+
+    /// Workspaces mount at `~/.cache/<random>` (`<root>/mnt/<id>` links
+    /// there): tools in them make Unix sockets (Colima/Lima's VM, Docker),
+    /// whose paths macOS limits to 104 bytes — too short under
+    /// `~/Library/Application Support/<store>/mnt/<uuid>`. The directory is
+    /// removed again at lock ([`Store::release_mountpoint`]).
+    fn use_short_mountpoint(&self, id: &str) -> Result<PathBuf> {
+        let home = std::env::var_os("HOME").ok_or(Error::Invalid("HOME is not set"))?;
+        let base = Path::new(&home).join(".cache");
+        fs::create_dir_all(&base)?;
+        let name: String = crate::crypto::random_bytes::<4>()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let dir = base.join(name);
+        mkdir_700(&dir)?;
+        let link = self.root.join("mnt").join(id);
+        mkdir_700(&self.root.join("mnt"))?;
+        // An empty directory from an earlier (long) mount, or an old link.
+        if fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()) {
+            fs::remove_file(&link)?;
+        } else if link.is_dir() {
+            fs::remove_dir(&link)?;
+        }
+        std::os::unix::fs::symlink(&dir, &link)?;
+        Ok(dir)
+    }
+
+    /// After detaching: drop a workspace's short mount directory and its
+    /// link. A directory that still holds anything (not detached) stays.
+    pub fn release_mountpoint(&self, id: &str) {
+        let link = self.root.join("mnt").join(id);
+        if !fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()) {
+            return;
+        }
+        let target = self.mountpoint(id);
+        if hdiutil::is_mounted(&target) {
+            return;
+        }
+        if target == link || fs::remove_dir(&target).is_ok() || !target.exists() {
+            let _ = fs::remove_file(&link);
+        }
     }
 
     fn pid_path(&self, id: &str) -> PathBuf {
@@ -260,6 +310,7 @@ impl Store {
     pub fn remove_vault(&self, id: &str) -> Result<()> {
         check_id(id)?;
         fs::remove_dir_all(self.vault_dir(id))?;
+        self.release_mountpoint(id);
         let _ = fs::remove_dir(self.mountpoint(id));
         self.index_remove(id);
         Ok(())
@@ -622,9 +673,13 @@ impl Store {
         header.open_meta(key.vmk())?;
         self.index_put(&header);
         let browser = header.meta()?.browser;
-        let mnt = self.mountpoint(id);
+        let mut mnt = self.mountpoint(id);
         if !hdiutil::is_mounted(&mnt) {
             mkdir_700(&self.root.join("mnt"))?;
+            if browser == Browser::Workspace {
+                self.release_mountpoint(id);
+                mnt = self.use_short_mountpoint(id)?;
+            }
             mkdir_700(&mnt)?;
             hdiutil::attach(&self.image_path(id), &mnt, &key.disk_key_hex())?;
             // Best effort: indexing off is a hardening step, not a blocker.
@@ -894,6 +949,7 @@ impl Store {
             "lock {id}: detach {}",
             if r.is_ok() { "ok" } else { "FAILED" }
         ));
+        self.release_mountpoint(id);
         // The workspace Terminal windows' login shells write the vault's
         // path into the user's shell history as they exit; take it out,
         // with any other mention of this store (paths typed by hand).
@@ -1148,6 +1204,35 @@ mod tests {
             assert!(s.list().unwrap().is_empty());
             assert_eq!(fs::read_dir(s.vaults_dir()).unwrap().count(), 0);
         }
+    }
+
+    #[test]
+    fn workspace_mountpoint_is_short_and_released() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        // HOME is process-wide: only this test changes it, and restores it.
+        let old = std::env::var_os("HOME");
+        std::env::set_var("HOME", &home);
+        let s = Store::new(d.path().join("Application Support/com.example.data"));
+        let id = "11111111-2222-3333-4444-555555555555";
+        // Leftover empty directory of an earlier long mount.
+        fs::create_dir_all(s.root().join("mnt").join(id)).unwrap();
+        let short = s.use_short_mountpoint(id).unwrap();
+        match old {
+            Some(h) => std::env::set_var("HOME", h),
+            None => std::env::remove_var("HOME"),
+        }
+        assert_eq!(short.parent().unwrap(), home.join(".cache"));
+        assert_eq!(short.file_name().unwrap().len(), 8);
+        assert_eq!(s.mountpoint(id), short);
+        assert!(short.is_dir());
+        s.release_mountpoint(id);
+        assert!(!short.exists());
+        assert!(fs::symlink_metadata(s.root().join("mnt").join(id)).is_err());
+        assert_eq!(s.mountpoint(id), s.root().join("mnt").join(id));
+        // Other vaults: nothing to release.
+        s.release_mountpoint(id);
     }
 
     #[test]

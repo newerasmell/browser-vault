@@ -443,6 +443,9 @@ pub fn recover_after_crash(store: &Store) -> Result<Vec<String>> {
             Leftover::Mounted(p) => hdiutil::detach_with_retries(p),
             Leftover::Device(dev) => hdiutil::detach(Path::new(dev), true),
         };
+        if r.is_ok() {
+            store.release_mountpoint(id);
+        }
         match r {
             Ok(()) => recovered.push(id.clone()),
             Err(e) => {
