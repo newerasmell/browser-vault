@@ -753,8 +753,61 @@ pub async fn open_workspace(app: AppHandle, id: String, what: String) -> CmdResu
         match what.as_str() {
             "terminal" => vault_core::workspace::open_terminal(&mnt)?,
             "folder" => vault_core::workspace::open_folder(&mnt),
+            // Show services.toml / the logs folder in the Finder.
+            "services" => reveal(&vault_core::services::config_path(&mnt)),
+            "logs" => {
+                let dir = vault_core::services::log_path(&mnt, "x")
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or(mnt.clone());
+                std::fs::create_dir_all(&dir).map_err(|_| CmdError::invalid())?;
+                reveal(&dir)
+            }
             _ => return Err(CmdError::invalid()),
         }
+        Ok(json!(OK))
+    })
+    .await
+}
+
+fn reveal(p: &Path) {
+    let _ = std::process::Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(p)
+        .stdin(std::process::Stdio::null())
+        .status();
+}
+
+/// A workspace's services and their state (`{services, configError}`).
+#[tauri::command]
+pub async fn workspace_services(app: AppHandle, id: String) -> CmdResult<Value> {
+    blocking(move || {
+        let st = state::get(&app);
+        let (b, mnt) = open_vault(&st, &id)?;
+        if b != Browser::Workspace {
+            return Err(CmdError::invalid());
+        }
+        Ok(match vault_core::services::status(&mnt) {
+            Ok(list) => json!({ "services": list, "configError": false }),
+            Err(_) => json!({ "services": [], "configError": true }),
+        })
+    })
+    .await
+}
+
+/// Stop a workspace's services and start them again (after editing
+/// services.toml). Returns once they are stopped; they start in the
+/// background.
+#[tauri::command]
+pub async fn restart_services(app: AppHandle, id: String) -> CmdResult<Value> {
+    blocking(move || {
+        let st = state::get(&app);
+        let (b, mnt) = open_vault(&st, &id)?;
+        if b != Browser::Workspace {
+            return Err(CmdError::invalid());
+        }
+        vault_core::services::restart(&mnt);
+        crate::applog::log(&format!("vault {id}: services restarted"));
         Ok(json!(OK))
     })
     .await

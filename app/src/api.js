@@ -34,7 +34,8 @@ const vaults = [
   { id: 'v3', name: 'Personal', browser: 'brave', mode: 'totp', status: 'locked', sizeGb: 10 },
   // Encrypted header, no entry in this Mac's index (e.g. restored from a backup).
   { id: 'v4', name: null, browser: null, mode: 'fido2', status: 'locked', sizeGb: 20, original: null, portable: true,
-    _real: { name: 'Archive', browser: 'firefox' } }
+    _real: { name: 'Archive', browser: 'firefox' } },
+  { id: 'v5', name: 'AI тест', browser: 'workspace', mode: 'fido2', status: 'unlocked', sizeGb: 20, original: null }
 ];
 // Unlocking reveals the encrypted name (Rust: decrypted metadata → local index).
 const reveal = (v) => { if (v._real) { Object.assign(v, v._real); delete v._real; } };
@@ -81,6 +82,12 @@ const mock = {
   install_update: async () => null,
   pick_vm: async () => null,
   open_workspace: async () => ({ ok: true }),
+  workspace_services: async () => ({ configError: false, services: [
+    { name: 'colima', state: 'running', detail: '' },
+    { name: 'ollama', state: 'starting', detail: '' },
+    { name: 'stack', state: 'failed', detail: 'exit code 1' },
+  ] }),
+  restart_services: async () => ({ ok: true }),
   app_version_status: async () => ({ old: '157.1.99.57', new: '158.1.100.58' }),
   open_vault_app: async () => ({ ok: true }),
   set_unlock_group: async ({ ids }) => { settings.unlockGroup = ids; return structuredClone(settings); },

@@ -151,6 +151,17 @@ impl Store {
         &self.root
     }
 
+    /// Remove this store's path from the shell history and from the
+    /// Finder's "Go to Folder" (see [`crate::traces::scrub_paths`]).
+    pub fn scrub_traces(&self) {
+        let name = self
+            .root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        crate::traces::scrub_paths(&[&name]);
+    }
+
     fn vaults_dir(&self) -> PathBuf {
         self.root.join("vaults")
     }
@@ -729,8 +740,12 @@ impl Store {
             return self.launch_vm(unlocked, binary);
         }
         if browser == Browser::Workspace {
+            crate::workspace::forget_terminals(&unlocked.mountpoint);
             crate::workspace::prepare(&unlocked.mountpoint)?;
             crate::workspace::open_folder(&unlocked.mountpoint);
+            // Docker engine, Ollama, … (services.toml), in the background.
+            let mnt = unlocked.mountpoint.clone();
+            std::thread::spawn(move || crate::services::start_all(&mnt));
             return Ok(browser::Launched::Mount(unlocked.mountpoint.clone()));
         }
         // The vault's own copy of the app wins over the installed one.
@@ -857,6 +872,12 @@ impl Store {
         let mnt = self.mountpoint(id);
         let mut terminals = vec![];
         if hdiutil::is_mounted(&mnt) {
+            // A workspace's services first, cleanly (a VM disk, a
+            // database), while the shells that may use them still run.
+            let n = crate::services::stop_all(&mnt);
+            if n > 0 {
+                crate::trace::emit(&format!("lock {id}: stopped {n} service(s)"));
+            }
             terminals = crate::workspace::terminal_shells(&mnt);
             let n = crate::workspace::close_users(&mnt, std::time::Duration::from_secs(3));
             if n > 0 {
@@ -874,11 +895,10 @@ impl Store {
             if r.is_ok() { "ok" } else { "FAILED" }
         ));
         // The workspace Terminal windows' login shells write the vault's
-        // path into the user's shell history as they exit; take it out.
-        if !terminals.is_empty() {
-            crate::workspace::wait_exit(&terminals, std::time::Duration::from_secs(3));
-            crate::traces::scrub_shell_history();
-        }
+        // path into the user's shell history as they exit; take it out,
+        // with any other mention of this store (paths typed by hand).
+        crate::workspace::wait_exit(&terminals, std::time::Duration::from_secs(3));
+        self.scrub_traces();
         r
     }
 

@@ -71,6 +71,23 @@ pub fn environment(mnt: &Path) -> Vec<(&'static str, PathBuf)> {
     ]
 }
 
+/// Settings that are not paths: no Apple per-window shell sessions, no
+/// `less` / Ollama REPL history files.
+pub const EXTRA_ENV: &[(&str, &str)] = &[
+    ("SHELL_SESSIONS_DISABLE", "1"),
+    ("LESSHISTFILE", "-"),
+    ("OLLAMA_NOHISTORY", "1"),
+];
+
+fn extra_exports() -> String {
+    let mut s = String::from("export");
+    for (k, v) in EXTRA_ENV {
+        s.push_str(&format!(" {k}={v}"));
+    }
+    s.push('\n');
+    s
+}
+
 /// Create the layout and (re)write the terminal launcher. Called on every
 /// unlock: the mountpoint moves with the store (e.g. a disguise).
 pub fn prepare(mnt: &Path) -> Result<()> {
@@ -90,7 +107,7 @@ pub fn prepare(mnt: &Path) -> Result<()> {
     for (k, v) in &env {
         rc.push_str(&format!("export {k}={}\n", sh_quote(v)));
     }
-    rc.push_str("export SHELL_SESSIONS_DISABLE=1 LESSHISTFILE=-\n");
+    rc.push_str(&extra_exports());
     // Every command goes into the vault's history at once: a shell stopped
     // at lock time cannot lose it.
     rc.push_str("setopt INC_APPEND_HISTORY\n");
@@ -113,7 +130,7 @@ pub fn prepare(mnt: &Path) -> Result<()> {
     for (k, v) in &env {
         script.push_str(&format!("export {k}={}\n", sh_quote(v)));
     }
-    script.push_str("export SHELL_SESSIONS_DISABLE=1 LESSHISTFILE=-\n");
+    script.push_str(&extra_exports());
     script.push_str(&format!(
         "print -r -- $PPID >> {} 2>/dev/null\n",
         sh_quote(&terminals_file(mnt))
@@ -125,9 +142,14 @@ pub fn prepare(mnt: &Path) -> Result<()> {
     std::fs::create_dir_all(cmd.parent().unwrap_or(mnt))?;
     std::fs::write(&cmd, script)?;
     std::fs::set_permissions(&cmd, std::fs::Permissions::from_mode(0o700))?;
-    // Windows of an earlier unlock are gone.
-    let _ = std::fs::remove_file(terminals_file(mnt));
+    crate::services::write_example(mnt)?;
     Ok(())
+}
+
+/// At unlock: Terminal windows of an earlier session are gone. (Not in
+/// [`prepare`], which also runs when another window is opened.)
+pub fn forget_terminals(mnt: &Path) {
+    let _ = std::fs::remove_file(terminals_file(mnt));
 }
 
 /// Show the project folder in the Finder.
@@ -319,9 +341,18 @@ mod tests {
         assert!(shell_command(&mnt)
             .to_string_lossy()
             .ends_with(SHELL_COMMAND_MARK));
-        // Terminal windows of an earlier unlock are forgotten.
         std::fs::write(terminals_file(&mnt), "123\nx\n1\n").unwrap();
         assert_eq!(terminal_shells(&mnt), [123]);
+        // Another window keeps the list; a new unlock forgets it.
+        prepare(&mnt).unwrap();
+        assert_eq!(terminal_shells(&mnt), [123]);
+        forget_terminals(&mnt);
+        assert!(terminal_shells(&mnt).is_empty());
+        assert!(script.contains("OLLAMA_NOHISTORY=1"));
+        assert!(
+            crate::services::config_path(&mnt).is_file(),
+            "example written"
+        );
         // Idempotent.
         prepare(&mnt).unwrap();
     }

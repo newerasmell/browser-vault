@@ -73,26 +73,118 @@ pub fn unregister_app(app: &Path) {
         .status();
 }
 
-/// The login shell Terminal runs a workspace's `shell.command` from records
-/// `<vault path>/.bv/shell.command ; exit;` in the user's shell history
-/// (`~/.zsh_history`, and Apple's per-window `~/.zsh_sessions`). Remove
-/// exactly those lines, and the per-window files that held them. Other
+/// Marks shorter than this are ignored: they could match unrelated lines.
+const MIN_MARK: usize = 8;
+
+/// Remove every mention of this app's store from places macOS and the
+/// shell keep paths in plain text:
+/// - the shell history (`~/.zsh_history`, `~/.bash_history`, Apple's
+///   per-window `~/.zsh_sessions`): lines containing a mark — the login
+///   shell Terminal runs a workspace's `shell.command` from records
+///   `<vault path>/.bv/shell.command ; exit;`, and paths typed by hand
+///   land there too. The per-window files holding them are deleted;
+/// - the Finder's "Go to Folder" (`GoToField`, `GoToFieldHistory`).
+///
+/// `marks`: the store directory's name (e.g. the disguise's data folder);
+/// [`crate::workspace::SHELL_COMMAND_MARK`] is always included. Other
 /// history is untouched. Best effort.
-pub fn scrub_shell_history() {
+pub fn scrub_paths(marks: &[&str]) {
     let Some(home) = std::env::var_os("HOME") else {
         return;
     };
-    let n = scrub_shell_history_in(Path::new(&home));
-    if n > 0 {
-        crate::trace::emit(&format!("shell history entries removed: {n}"));
+    let marks = all_marks(marks);
+    let n = scrub_shell_history_in(Path::new(&home), &marks);
+    let f = scrub_finder_go_to(&marks);
+    if n + f > 0 {
+        crate::trace::emit(&format!("path traces removed: {n} history, {f} Finder"));
     }
 }
 
-fn scrub_shell_history_in(home: &Path) -> usize {
-    let mark = crate::workspace::SHELL_COMMAND_MARK.as_bytes();
+fn all_marks(marks: &[&str]) -> Vec<Vec<u8>> {
+    let mut v: Vec<Vec<u8>> = marks
+        .iter()
+        .filter(|m| m.len() >= MIN_MARK)
+        .map(|m| m.as_bytes().to_vec())
+        .collect();
+    v.push(crate::workspace::SHELL_COMMAND_MARK.as_bytes().to_vec());
+    v
+}
+
+fn contains_any(hay: &[u8], marks: &[Vec<u8>]) -> bool {
+    marks.iter().any(|m| contains(hay, m))
+}
+
+const FINDER: &str = "com.apple.finder";
+
+fn defaults(args: &[&str]) -> Option<Vec<u8>> {
+    let out = Command::new("/usr/bin/defaults")
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+/// Drop the store's paths from the Finder's "Go to Folder" field and list.
+/// Through `defaults` (cfprefsd), so the running Finder sees the change.
+fn scrub_finder_go_to(marks: &[Vec<u8>]) -> usize {
+    if !Path::new("/usr/bin/defaults").is_file() {
+        return 0;
+    }
+    let Some(xml) = defaults(&["export", FINDER, "-"]) else {
+        return 0;
+    };
+    let (field, history) = go_to_entries(&xml);
+    let mut n = 0;
+    if field
+        .as_deref()
+        .is_some_and(|f| contains_any(f.as_bytes(), marks))
+        && defaults(&["delete", FINDER, "GoToField"]).is_some()
+    {
+        n += 1;
+    }
+    if let Some(list) = history {
+        let kept: Vec<&String> = list
+            .iter()
+            .filter(|p| !contains_any(p.as_bytes(), marks))
+            .collect();
+        if kept.len() != list.len() {
+            let mut args = vec!["write", FINDER, "GoToFieldHistory", "-array"];
+            args.extend(kept.iter().map(|s| s.as_str()));
+            if defaults(&args).is_some() {
+                n += list.len() - kept.len();
+            }
+        }
+    }
+    n
+}
+
+/// `GoToField` and `GoToFieldHistory` from the Finder's exported settings.
+fn go_to_entries(xml: &[u8]) -> (Option<String>, Option<Vec<String>>) {
+    let Ok(plist::Value::Dictionary(d)) = plist::Value::from_reader(std::io::Cursor::new(xml))
+    else {
+        return (None, None);
+    };
+    let field = d
+        .get("GoToField")
+        .and_then(|v| v.as_string())
+        .map(str::to_string);
+    let history = d
+        .get("GoToFieldHistory")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_string().map(str::to_string))
+                .collect()
+        });
+    (field, history)
+}
+
+fn scrub_shell_history_in(home: &Path, marks: &[Vec<u8>]) -> usize {
     let mut n = 0;
     for f in [".zsh_history", ".bash_history"] {
-        n += remove_lines(&home.join(f), mark);
+        n += remove_lines(&home.join(f), marks);
     }
     for dir in [".zsh_sessions", ".bash_sessions"] {
         let Ok(entries) = std::fs::read_dir(home.join(dir)) else {
@@ -110,7 +202,7 @@ fn scrub_shell_history_in(home: &Path) -> usize {
             else {
                 continue;
             };
-            if std::fs::read(&p).is_ok_and(|b| contains(&b, mark)) {
+            if std::fs::read(&p).is_ok_and(|b| contains_any(&b, marks)) {
                 for ext in ["history", "historynew", "session"] {
                     let _ = std::fs::remove_file(p.with_file_name(format!("{session}.{ext}")));
                 }
@@ -125,14 +217,14 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
     hay.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Rewrite `file` without the lines containing `mark` (atomically, same
+/// Rewrite `file` without the lines containing a mark (atomically, same
 /// permissions), under zsh's own `<file>.LOCK`. Returns how many went.
-fn remove_lines(file: &Path, mark: &[u8]) -> usize {
+fn remove_lines(file: &Path, marks: &[Vec<u8>]) -> usize {
     use std::io::Write;
     let Ok(data) = std::fs::read(file) else {
         return 0;
     };
-    if !contains(&data, mark) {
+    if !contains_any(&data, marks) {
         return 0;
     }
     let lock = PathBuf::from(format!("{}.LOCK", file.display()));
@@ -158,7 +250,7 @@ fn remove_lines(file: &Path, mark: &[u8]) -> usize {
         let mut kept = Vec::with_capacity(data.len());
         let mut removed = 0;
         for line in data.split_inclusive(|b| *b == b'\n') {
-            if contains(line, mark) {
+            if contains_any(line, marks) {
                 removed += 1;
             } else {
                 kept.extend_from_slice(line);
@@ -193,7 +285,7 @@ mod tests {
         let hist = home.join(".zsh_history");
         std::fs::write(
             &hist,
-            b": 1:0;ls\n/Users/x/Library/Application\\ Support/a.b/mnt/id/.bv/shell.command ; exit;\n\xa3odd\nfind ~\n",
+            b": 1:0;ls\n/Users/x/Library/Application\\ Support/a.b/mnt/id/.bv/shell.command ; exit;\n\xa3odd\ncd ~/Library/Application\\ Support/com.example.data/mnt\nfind ~\n",
         )
         .unwrap();
         std::fs::set_permissions(&hist, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -205,7 +297,11 @@ mod tests {
         std::fs::write(s.join("B.session"), "x").unwrap();
         std::fs::write(s.join("_expiration_check_timestamp"), "").unwrap();
 
-        assert_eq!(scrub_shell_history_in(home), 2);
+        let marks = all_marks(&["com.example.data", "short"]);
+        assert_eq!(marks.len(), 2, "short marks are ignored");
+        std::fs::write(s.join("C.historynew"), "ls com.example.data\n").unwrap();
+        assert_eq!(scrub_shell_history_in(home, &marks), 4);
+        assert!(!s.join("C.historynew").exists());
         assert_eq!(
             std::fs::read(&hist).unwrap(),
             b": 1:0;ls\n\xa3odd\nfind ~\n"
@@ -218,7 +314,24 @@ mod tests {
         assert!(s.join("B.history").exists() && s.join("B.session").exists());
         assert!(!home.join(".zsh_history.LOCK").exists());
         // Nothing left: nothing rewritten.
-        assert_eq!(scrub_shell_history_in(home), 0);
+        assert_eq!(scrub_shell_history_in(home, &marks), 0);
+    }
+
+    #[test]
+    fn finder_go_to_entries_are_read() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>GoToField</key><string>~/Library/Application Support/com.example.data/mnt/x/</string>
+<key>GoToFieldHistory</key><array><string>/Users/u/Library/Application Support/com.example.data/mnt/x</string><string>/Users/u/Parallels</string></array>
+<key>Other</key><integer>1</integer>
+</dict></plist>"#;
+        let (field, hist) = go_to_entries(xml);
+        let marks = all_marks(&["com.example.data"]);
+        assert!(contains_any(field.unwrap().as_bytes(), &marks));
+        let hist = hist.unwrap();
+        assert_eq!(hist.len(), 2);
+        assert!(!contains_any(hist[1].as_bytes(), &marks));
+        assert_eq!(go_to_entries(b"junk"), (None, None));
     }
 
     #[test]

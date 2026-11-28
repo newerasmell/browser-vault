@@ -36,6 +36,8 @@ serde_json = "1"
 thiserror = "2"
 time = { version = "0.3", features = ["formatting"] }
 uuid = "1"
+plist = "1"
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 
 # FIDO2 / CTAP2 over USB HID (SPEC §2, approved). Needs hidapi; on Linux the
 # build links libudev (CI installs `libudev-dev`).

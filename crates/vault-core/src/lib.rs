@@ -19,6 +19,7 @@ pub mod portable;
 pub mod profiles;
 pub mod recovery;
 pub mod se;
+pub mod services;
 pub mod store;
 pub mod totp;
 pub mod trace;

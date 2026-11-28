@@ -1168,6 +1168,40 @@ async function viewSettings(params) {
   const bar = (pct) => { const b = h('div', { class: 'progress' }, h('i')); b.firstChild.style.width = (pct || 0) + '%'; return b; };
 
   // The app itself inside the vault (only while unlocked).
+  // A workspace's services (services.toml): state, restart, config, logs.
+  // Refreshes itself while it is on screen.
+  function servicesBlock(v) {
+    if (v.browser !== 'workspace' || v.status !== 'unlocked') return null;
+    const box = h('div', { class: 'backup-box' });
+    let busy = false, data = null, timer = null;
+    const STATE_CLS = { running: 'status-unlocked', failed: 'status-error', exited: 'status-error' };
+    const paint = () => {
+      const rows = [h('div', { class: 'row' }, h('strong', {}, t('svc_title')),
+        h('button', { class: 'btn sm ghost push', onclick: () => api('open_workspace', { id: v.id, what: 'services' }) }, t('svc_config')),
+        h('button', { class: 'btn sm ghost', onclick: () => api('open_workspace', { id: v.id, what: 'logs' }) }, t('svc_logs')),
+        h('button', { class: 'btn sm', disabled: busy, onclick: async () => {
+          busy = true; paint();
+          try { await api('restart_services', { id: v.id }); toast(t('svc_restarted')); } catch (e) { toast(t('svc_restart_failed')); }
+          busy = false; refresh();
+        } }, busy ? t('svc_restarting') : t('svc_restart')))];
+      if (data && data.configError) rows.push(h('div', { class: 'callout warn' }, icon('alert', 'sm'), h('p', {}, t('svc_config_error'))));
+      else if (data && !data.services.length) rows.push(h('small', { class: 'muted' }, t('svc_none')));
+      else if (data) rows.push(h('div', { class: 'col' }, data.services.map((x) =>
+        h('div', { class: 'row' }, h('span', { class: 'chip' }, x.name),
+          h('span', { class: 'status ' + (STATE_CLS[x.state] || 'status-locked') }, t('svc_state_' + x.state)),
+          x.detail && h('small', { class: 'muted' }, x.detail)))));
+      box.replaceChildren(...rows.filter(Boolean));
+    };
+    const refresh = async () => {
+      if (!box.isConnected && data) { clearInterval(timer); return; }
+      try { data = await api('workspace_services', { id: v.id }); } catch (e) { clearInterval(timer); return; }
+      paint();
+    };
+    paint(); refresh();
+    timer = setInterval(refresh, 3000);
+    return box;
+  }
+
   function appBlock(v) {
     // WhatsApp runs in the shared Brave: never offer to move or remove it here.
     if (v.status !== 'unlocked' || v.appInVault == null || !BROWSERS[v.browser] || ENGINE[v.browser] || v.browser === 'vm' || v.browser === 'workspace') return null;
@@ -1320,6 +1354,7 @@ async function viewSettings(params) {
           h('button', { class: 'btn sm', onclick: () => api('open_workspace', { id: v.id, what: 'terminal' }) }, t('ws_terminal')),
           h('button', { class: 'btn sm ghost', onclick: () => api('open_workspace', { id: v.id, what: 'folder' }) }, t('ws_folder')),
           h('small', { class: 'muted' }, t('ws_terminal_hint'))),
+        servicesBlock(v),
         appBlock(v),
         backupBlock(v));
     }));

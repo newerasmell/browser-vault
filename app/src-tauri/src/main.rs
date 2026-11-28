@@ -38,15 +38,20 @@ fn main() {
     disguise::adopt_on_start();
     applog::install();
     let store = Store::default_location().expect("HOME must be set");
+    let store_name = store
+        .root()
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let app_state = Arc::new(AppState::new(store));
     applog::set_enabled(app_state.settings().log_enabled());
     // Best effort, off the startup path: drop macOS's record of where this
     // app's download came from.
-    std::thread::spawn(|| {
+    std::thread::spawn(move || {
         vault_core::traces::scrub_download_records();
-        // Left by a workspace Terminal window closed after its lock (or
-        // a crash).
-        vault_core::traces::scrub_shell_history();
+        // Paths left by a workspace Terminal window closed after its lock
+        // (or a crash), or typed by hand.
+        vault_core::traces::scrub_paths(&[&store_name]);
     });
 
     let app = tauri::Builder::default()
@@ -134,6 +139,8 @@ fn main() {
             commands::app_version_status,
             commands::open_vault_app,
             commands::open_workspace,
+            commands::workspace_services,
+            commands::restart_services,
             commands::move_app_into_vault,
             commands::remove_app_outside,
             commands::detect_profiles,
