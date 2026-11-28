@@ -86,6 +86,14 @@ services:
       ANONYMIZED_TELEMETRY: "false"
       DO_NOT_TRACK: "true"
       SCARF_NO_ANALYTICS: "true"
+      # Background tasks would send extra requests to the same local model
+      # (one model in memory): titles, tags, follow-ups, autocomplete.
+      # Applied on a fresh install; afterwards in Admin Panel → Settings →
+      # Interface.
+      ENABLE_TITLE_GENERATION: "false"
+      ENABLE_TAGS_GENERATION: "false"
+      ENABLE_FOLLOW_UP_GENERATION: "false"
+      ENABLE_AUTOCOMPLETE_GENERATION: "false"
     volumes:
       - webui:/app/backend/data
     ports:

@@ -12,11 +12,11 @@ timeout = 900
 
 # Local models on the Mac's GPU (Metal), listening on 127.0.0.1 only.
 # One model in memory at a time (24 GB Mac: model + Docker + macOS), with a
-# fixed 8K context: Ollama otherwise sizes it from free memory, too small
+# fixed 16K context: Ollama otherwise sizes it from free memory, too small
 # for Open WebUI's own prompts.
 [[service]]
 name = "ollama"
-start = "OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_NUM_PARALLEL=1 OLLAMA_KEEP_ALIVE=10m OLLAMA_CONTEXT_LENGTH=8192 exec ollama serve"
+start = "OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_NUM_PARALLEL=1 OLLAMA_KEEP_ALIVE=10m OLLAMA_CONTEXT_LENGTH=16384 exec ollama serve"
 ready = "ollama list"
 
 # LiteLLM, Postgres + pgvector, n8n, Open WebUI (stack/compose.yml).
