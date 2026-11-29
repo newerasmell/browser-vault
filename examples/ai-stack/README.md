@@ -11,7 +11,8 @@ and a compose stack with LiteLLM, Postgres + pgvector, n8n and Open WebUI.
   Postgres 5432. Ollama 11434 runs on the Mac (Metal), not in Docker.
 - Models (Nov 2026): `qwen3.5:9b-q4_K_M` (local-tools),
   BgGPT 3.0 12B `hf.co/INSAIT-Institute/BgGPT-Gemma-3-12B-IT-GGUF:Q4_K_M`
-  copied to `bggpt-12b` (local-bg), `bge-m3` (local-embed).
+  copied to `bggpt-12b` (local-bg), `bge-m3` (local-embed),
+  `huihui_ai/gemma-4-abliterated:12b` (local-uncensored).
 
 ## Phase 3
 

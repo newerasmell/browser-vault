@@ -19,6 +19,13 @@ model_list:
     litellm_params:
       model: ollama_chat/bggpt-12b
       api_base: http://host.docker.internal:11434
+  # Local, uncensored (abliterated Gemma 4 12B, huihui_ai): no refusals;
+  # multilingual, tools, images. No "thinking" by default (speed).
+  - model_name: local-uncensored
+    litellm_params:
+      model: ollama_chat/huihui_ai/gemma-4-abliterated:12b
+      api_base: http://host.docker.internal:11434
+      reasoning_effort: "none"
   # Local embeddings (multilingual) for pgvector.
   - model_name: local-embed
     litellm_params:
