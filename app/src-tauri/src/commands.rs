@@ -708,10 +708,14 @@ pub async fn unlock_group(app: AppHandle, password: String, pin: String) -> CmdR
                 code: Zeroizing::new(String::new()),
             };
             let r = do_unlock(&app, id, secret);
-            let failed = r.is_err();
+            // An updated app is not a failed unlock: the vault is open and
+            // waits for the user's answer (the unlock window asks).
+            let version_changed = r.as_ref().is_err_and(|e| e.code == "app_version_changed");
+            let failed = r.is_err() && !version_changed;
             results.push(json!({
                 "id": id,
                 "ok": !failed,
+                "versionChanged": version_changed,
                 "code": r.err().map(|e| e.code),
             }));
             if failed && index == 0 {

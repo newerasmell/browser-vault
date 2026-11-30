@@ -222,6 +222,8 @@ async function viewUnlockGroup() {
       for (const x of r.results) state[x.id] = x.ok ? 'ok' : 'fail';
       for (const v of group) if (!state[v.id] || state[v.id] === 'wait' || state[v.id] === 'touch') state[v.id] = state[v.id] === 'touch' ? 'fail' : 'skip';
       overlay?.remove(); paintList();
+      // Vaults whose app was updated are open: ask about each in its own window.
+      for (const x of r.results) if (x.versionChanged) api('open_window', { view: 'unlock', params: { id: x.id, ask: 'version' } });
       const allOk = r.results.length === group.length && r.results.every((x) => x.ok);
       if (allOk) { pw.value = ''; pin.value = ''; api('close_window'); return; }
       const first = r.results[0];
@@ -250,6 +252,7 @@ async function viewUnlock(params) {
   const v = vaults.find((x) => x.id === params.get('id')) || vaults[0];
   const el = h('div', { class: 'pane unlock' });
   let mode = 'normal';
+  let askedVersion = false;
 
   const render = () => {
     el.replaceChildren(
@@ -306,6 +309,8 @@ async function viewUnlock(params) {
             catch { busy(false); }
           } }, t('ver_open_anyway', { app })))));
     }
+    // Opened by a group unlock for a vault whose app was updated.
+    if (params.get('ask') === 'version' && !askedVersion) { askedVersion = true; queueMicrotask(versionQuestion); }
 
     async function submit() {
       if (submitBtn.disabled) return;
