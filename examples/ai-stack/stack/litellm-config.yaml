@@ -1,8 +1,11 @@
-# One OpenAI-compatible endpoint (http://127.0.0.1:4000, key LITELLM_MASTER_KEY
-# from stack/.env) for local and cloud models.
+# One OpenAI-compatible endpoint (http://127.0.0.1:4000/v1) for local and
+# cloud models. Access goes through virtual keys (stack/keys.py, scopes in
+# stack/keys.json); the master key (LITELLM_MASTER_KEY) only manages them.
+# Check: python3 check_stack.py (fallback and key-scope rules).
+
 model_list:
-  # Local: tools, classification, structured output, sensitive data.
-  # No "thinking" (Ollama think=false): answers in seconds, not minutes.
+  # ---------------- local (Ollama on the Mac, data never leaves it) -------
+  # Tools, classification, structured output, sensitive data. No "thinking".
   - model_name: local-tools
     litellm_params:
       model: ollama_chat/qwen3.5:9b-q4_K_M
@@ -14,34 +17,71 @@ model_list:
       model: ollama_chat/qwen3.5:9b-q4_K_M
       api_base: http://host.docker.internal:11434
       reasoning_effort: "high"
-  # Local: Bulgarian (BgGPT 3.0, INSAIT; `ollama cp` alias, see the guide).
+  # Bulgarian (BgGPT 3.0, INSAIT; `ollama cp` alias bggpt-12b). No tools.
   - model_name: local-bg
     litellm_params:
       model: ollama_chat/bggpt-12b
       api_base: http://host.docker.internal:11434
-  # Local, uncensored (abliterated Gemma 4 12B, huihui_ai): no refusals;
-  # multilingual, tools, images. No "thinking" by default (speed).
+  # Uncensored chat (abliterated Gemma 4 12B). Open WebUI only — no key of
+  # the agent sandbox or n8n may use it (stack/keys.json).
   - model_name: local-uncensored
     litellm_params:
       model: ollama_chat/huihui_ai/gemma-4-abliterated:12b
       api_base: http://host.docker.internal:11434
       reasoning_effort: "none"
-  # Local embeddings (multilingual) for pgvector.
+  # Candidate for local-uncensored: Hermes 4 14B (NousResearch, Qwen3-14B
+  # base, bartowski Q4_K_M) with our system prompt (models/hermes4-14b.Modelfile).
+  - model_name: local-hermes
+    litellm_params:
+      model: ollama_chat/hermes4-14b
+      api_base: http://host.docker.internal:11434
+  # Embeddings (multilingual, 1024 dims) for pgvector.
   - model_name: local-embed
     litellm_params:
       model: ollama/bge-m3
       api_base: http://host.docker.internal:11434
 
-  # Cloud: complex tasks and quality Bulgarian writing. Keys in stack/.env.
-  # Check the providers' current model names before use.
-  - model_name: claude
+  # ---------------- cloud (data goes to the provider) -------------------
+  - model_name: claude-opus
+    litellm_params:
+      model: anthropic/claude-opus-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+  - model_name: claude-sonnet
     litellm_params:
       model: anthropic/claude-sonnet-5-5
       api_key: os.environ/ANTHROPIC_API_KEY
-  - model_name: deepseek
+  - model_name: claude-haiku
     litellm_params:
-      model: deepseek/deepseek-chat
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+  - model_name: deepseek-pro
+    litellm_params:
+      model: deepseek/deepseek-v4-pro
       api_key: os.environ/DEEPSEEK_API_KEY
+  - model_name: deepseek-flash
+    litellm_params:
+      model: deepseek/deepseek-v4-flash
+      api_key: os.environ/DEEPSEEK_API_KEY
+
+router_settings:
+  # The old name keeps working.
+  model_group_alias:
+    claude: claude-sonnet
+  num_retries: 1
+  # Local models fall back only to local ones, cloud only to cloud — never
+  # local → cloud (sensitive data must not leave the Mac). Models a sandbox
+  # key may use fall back only to models the same key may use.
+  fallbacks:
+    - local-tools: [local-tools-think]
+    - local-tools-think: [local-tools]
+    - local-bg: [local-tools]
+    - local-uncensored: [local-hermes]
+    - local-hermes: [local-uncensored]
+    - claude-opus: [claude-sonnet]
+    - claude-sonnet: [claude-haiku, deepseek-pro]
+    - claude-haiku: [deepseek-flash]
+    - deepseek-pro: [claude-sonnet]
+    - deepseek-flash: [claude-haiku]
 
 litellm_settings:
   drop_params: true

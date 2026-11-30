@@ -1,0 +1,32 @@
+{
+  "_comment": "LiteLLM virtual keys made by `python3 stack/keys.py init`. models: [] = every model. Each key is written to stack/.env under `env`.",
+  "keys": {
+    "openwebui": {
+      "env": "OPENWEBUI_KEY",
+      "models": [],
+      "note": "Open WebUI chat: all models, incl. local-uncensored."
+    },
+    "sandbox": {
+      "env": "SANDBOX_KEY",
+      "models": ["local-tools", "local-tools-think", "local-bg", "local-embed"],
+      "note": "Agent sandbox (agents/run.sh): local models only, no uncensored ones."
+    },
+    "n8n": {
+      "env": "N8N_LITELLM_KEY",
+      "models": ["local-tools", "local-tools-think", "local-bg", "local-embed"],
+      "note": "n8n workflows (RAG indexing): local models only. Add cloud ones here deliberately."
+    },
+    "bench": {
+      "env": "BENCH_KEY",
+      "models": ["local-tools", "local-bg", "local-uncensored", "local-hermes"],
+      "note": "agents/bench.py, run from the vault's Terminal (not the sandbox)."
+    }
+  },
+  "uncensored": ["local-uncensored", "local-hermes"],
+  "agent_template": {
+    "models": ["local-tools", "local-embed"],
+    "max_budget": 5,
+    "budget_duration": "30d",
+    "note": "python3 stack/keys.py agent <name> [--models a,b] [--budget USD]: one key per agent."
+  }
+}

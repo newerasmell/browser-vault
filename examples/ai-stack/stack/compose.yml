@@ -63,10 +63,17 @@ services:
       # Plain http on 127.0.0.1 (never leaves the Mac): Safari refuses
       # n8n's secure-only cookie there.
       N8N_SECURE_COOKIE: "false"
+      # RAG indexing (n8n/index-knowledge.json): the knowledge/ folder,
+      # read-only; LiteLLM key in $env; crypto for file hashes.
+      N8N_LITELLM_KEY: ${N8N_LITELLM_KEY:-}
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      N8N_RESTRICT_FILE_ACCESS_TO: /data/knowledge
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
       GENERIC_TIMEZONE: Europe/Sofia
       TZ: Europe/Sofia
     volumes:
       - n8ndata:/home/node/.n8n
+      - ../knowledge:/data/knowledge:ro
     ports:
       - "127.0.0.1:5678:5678"
     depends_on:
@@ -80,7 +87,9 @@ services:
     environment:
       OLLAMA_BASE_URL: http://host.docker.internal:11434
       OPENAI_API_BASE_URL: http://litellm:4000/v1
-      OPENAI_API_KEY: ${LITELLM_MASTER_KEY}
+      # Applied on a fresh install only; afterwards Admin Panel → Settings →
+      # Connections (see the guide).
+      OPENAI_API_KEY: ${OPENWEBUI_KEY:-${LITELLM_MASTER_KEY}}
       WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY}
       RAG_EMBEDDING_ENGINE: ollama
       RAG_EMBEDDING_MODEL: bge-m3
@@ -113,7 +122,9 @@ services:
     networks: [agents]
     environment:
       OPENAI_BASE_URL: http://litellm:4000/v1
-      OPENAI_API_KEY: ${LITELLM_MASTER_KEY}
+      # Own key (stack/keys.py init): local models only. Without it every
+      # request is refused — never the master key.
+      OPENAI_API_KEY: ${SANDBOX_KEY:-}
       AGENT_MODEL: ${AGENT_MODEL:-local-tools}
     volumes:
       - ../agents:/agents:ro

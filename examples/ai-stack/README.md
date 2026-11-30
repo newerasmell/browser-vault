@@ -28,3 +28,21 @@ and a compose stack with LiteLLM, Postgres + pgvector, n8n and Open WebUI.
   (list/read/write files inside `/work`). `bench.py` can run the same way.
 - n8n → models: OpenAI credential with Base URL `http://litellm:4000/v1`
   and the key `LITELLM_MASTER_KEY`.
+
+## Models, keys, RAG (Nov 30)
+
+- Models: local-tools, local-tools-think, local-bg, local-uncensored,
+  local-hermes (Hermes 4 14B, `models/hermes4-14b.Modelfile`), local-embed;
+  cloud: claude-opus / claude-sonnet (alias `claude`) / claude-haiku,
+  deepseek-pro / deepseek-flash.
+- Fallbacks: local → local, cloud → cloud only. `python3 check_stack.py`
+  (PyYAML) checks that and the key scopes.
+- Keys: `python3 stack/keys.py init|agent|list|check` (scopes in
+  `stack/keys.json`): openwebui (all), sandbox and n8n (local, no
+  uncensored), bench, and per-agent keys with a budget.
+- Bench: `agents/bench.py` + `agents/tasks_bg.csv` (stdlib only) →
+  `agents/work/results.csv`.
+- RAG: `stack/postgres-init/02-rag.sql` (documents, chunks vector(1024),
+  HNSW, upsert_document / prune_documents / match_chunks); n8n workflow
+  `n8n/index-knowledge.json` (built from `n8n/src` by `node n8n/build.js`)
+  indexes `knowledge/` (read-only mount in n8n).

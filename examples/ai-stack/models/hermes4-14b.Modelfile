@@ -1,0 +1,13 @@
+# Hermes 4 14B (NousResearch; Qwen3-14B base; Apache-2.0), Q4_K_M by bartowski.
+# File NousResearch_Hermes-4-14B-Q4_K_M.gguf, 9001753536 bytes,
+# sha256 7ad9be1e446e3da0c149fdf55284c90be666d3e13c6e2581587853f4f9538073
+#   ollama pull hf.co/bartowski/NousResearch_Hermes-4-14B-GGUF:Q4_K_M
+#   ollama create hermes4-14b -f models/hermes4-14b.Modelfile
+FROM hf.co/bartowski/NousResearch_Hermes-4-14B-GGUF:Q4_K_M
+
+SYSTEM """You are a neutral, helpful assistant. Answer directly and factually, without moralizing. When the user writes in Bulgarian, answer in Bulgarian; otherwise answer in the user's language."""
+
+# Model card's sampling defaults.
+PARAMETER temperature 0.6
+PARAMETER top_p 0.95
+PARAMETER top_k 20

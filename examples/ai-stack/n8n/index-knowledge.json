@@ -1,0 +1,304 @@
+{
+  "name": "Index knowledge",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "name": "Every 30 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "/data/knowledge/**/*.{md,txt}",
+        "options": {}
+      },
+      "name": "Read knowledge",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        220,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('crypto');\n// Dollar-quoted SQL literal with a random tag (never in the text): file\n// contents go into SQL safely without escaping rules.\nfunction q(s) {\n  let tag;\n  do { tag = '$q' + crypto.randomBytes(4).toString('hex') + '$'; } while (String(s).includes(tag));\n  return tag + String(s) + tag;\n}\n\n// One item per file: path (relative to knowledge/), SHA-256, title, chunks,\n// and the SQL that registers it (returns an id only if new or changed).\nconst ROOT = '/data/knowledge/';\nconst MAX = 1200;      // characters per chunk\nconst OVERLAP = 200;   // carried over into the next chunk\n\nfunction chunk(text) {\n  const paras = text.replace(/\\r\\n/g, '\\n').split(/\\n\\s*\\n/).map((p) => p.trim()).filter(Boolean);\n  const out = [];\n  let cur = '';\n  for (const p of paras) {\n    if (cur && cur.length + p.length + 2 > MAX) { out.push(cur); cur = cur.slice(-OVERLAP); }\n    let rest = p;\n    while (rest.length > MAX) {           // a paragraph longer than a chunk\n      if (cur) { out.push(cur); cur = ''; }\n      out.push(rest.slice(0, MAX));\n      rest = rest.slice(MAX - OVERLAP);\n    }\n    cur = cur ? cur + '\\n\\n' + rest : rest;\n  }\n  if (cur.trim()) out.push(cur);\n  return out;\n}\n\nconst files = [];\nconst items = $input.all();\nfor (let i = 0; i < items.length; i++) {\n  const bin = items[i].binary && items[i].binary.data;\n  if (!bin) continue;\n  const buf = await this.helpers.getBinaryDataBuffer(i, 'data');\n  const full = (bin.directory ? bin.directory.replace(/\\/$/, '') + '/' : '') + bin.fileName;\n  const path = full.startsWith(ROOT) ? full.slice(ROOT.length) : full;\n  if (path === 'README.md') continue;\n  const text = buf.toString('utf8');\n  const chunks = chunk(text);\n  if (!chunks.length) continue;\n  const heading = text.match(/^#\\s+(.+)$/m);\n  const title = heading ? heading[1].trim() : bin.fileName;\n  const sha256 = crypto.createHash('sha256').update(buf).digest('hex');\n  files.push({\n    json: {\n      path, sha256, title, bytes: buf.length, chunks,\n      sql: `SELECT document_id FROM upsert_document(${q(path)}, ${q(sha256)}, ${q(title)}, ${buf.length})`,\n    },\n    pairedItem: { item: i },\n  });\n}\nreturn files;\n"
+      },
+      "name": "Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{ $json.sql }}",
+        "options": {
+          "queryBatching": "independently"
+        }
+      },
+      "name": "Upsert document",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        660,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "AI Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('crypto');\n// Dollar-quoted SQL literal with a random tag (never in the text): file\n// contents go into SQL safely without escaping rules.\nfunction q(s) {\n  let tag;\n  do { tag = '$q' + crypto.randomBytes(4).toString('hex') + '$'; } while (String(s).includes(tag));\n  return tag + String(s) + tag;\n}\n\n// Changed documents only (the upsert returned an id): one item per chunk.\nconst out = [];\nconst items = $input.all();\nfor (let i = 0; i < items.length; i++) {\n  const id = items[i].json.document_id;\n  if (!id) continue;\n  const src = $('Prepare').itemMatching(i).json;\n  src.chunks.forEach((content, ordinal) => out.push({ json: { document_id: id, ordinal, content } }));\n}\nreturn out;\n"
+      },
+      "name": "Chunks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://litellm:4000/v1/embeddings",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.N8N_LITELLM_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: \"local-embed\", input: $json.content }) }}",
+        "options": {}
+      },
+      "name": "Embed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('crypto');\n// Dollar-quoted SQL literal with a random tag (never in the text): file\n// contents go into SQL safely without escaping rules.\nfunction q(s) {\n  let tag;\n  do { tag = '$q' + crypto.randomBytes(4).toString('hex') + '$'; } while (String(s).includes(tag));\n  return tag + String(s) + tag;\n}\n\n// SQL that stores each chunk with its embedding (bge-m3: 1024 numbers).\nconst out = [];\nconst items = $input.all();\nfor (let i = 0; i < items.length; i++) {\n  const c = $('Chunks').itemMatching(i).json;\n  const d = items[i].json.data;\n  const emb = Array.isArray(d) && d[0] ? d[0].embedding : null;\n  if (!Array.isArray(emb) || emb.length !== 1024) {\n    throw new Error(`${c.document_id}/${c.ordinal}: expected a 1024-number embedding`);\n  }\n  const vec = '[' + emb.map(Number).join(',') + ']';\n  out.push({ json: { sql: `INSERT INTO chunks (document_id, ordinal, content, embedding) VALUES (${Number(c.document_id)}, ${Number(c.ordinal)}, ${q(c.content)}, '${vec}')` } });\n}\nreturn out;\n"
+      },
+      "name": "Insert SQL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{ $json.sql }}",
+        "options": {
+          "queryBatching": "independently"
+        }
+      },
+      "name": "Insert chunk",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1540,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "AI Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('crypto');\n// Dollar-quoted SQL literal with a random tag (never in the text): file\n// contents go into SQL safely without escaping rules.\nfunction q(s) {\n  let tag;\n  do { tag = '$q' + crypto.randomBytes(4).toString('hex') + '$'; } while (String(s).includes(tag));\n  return tag + String(s) + tag;\n}\n\n// Remove documents whose files are gone.\nconst paths = $input.all().map((it) => it.json.path);\nconst arr = paths.length ? `ARRAY[${paths.map(q).join(', ')}]::text[]` : 'ARRAY[]::text[]';\nreturn [{ json: { sql: `SELECT prune_documents(${arr}) AS removed` } }];\n"
+      },
+      "name": "Prune SQL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{ $json.sql }}",
+        "options": {
+          "queryBatching": "independently"
+        }
+      },
+      "name": "Prune",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        880,
+        200
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "AI Postgres"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Manual": {
+      "main": [
+        [
+          {
+            "node": "Read knowledge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 30 minutes": {
+      "main": [
+        [
+          {
+            "node": "Read knowledge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read knowledge": {
+      "main": [
+        [
+          {
+            "node": "Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare": {
+      "main": [
+        [
+          {
+            "node": "Upsert document",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Prune SQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert document": {
+      "main": [
+        [
+          {
+            "node": "Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chunks": {
+      "main": [
+        [
+          {
+            "node": "Embed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embed": {
+      "main": [
+        [
+          {
+            "node": "Insert SQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert SQL": {
+      "main": [
+        [
+          {
+            "node": "Insert chunk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prune SQL": {
+      "main": [
+        [
+          {
+            "node": "Prune",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
