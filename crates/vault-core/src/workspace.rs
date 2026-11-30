@@ -352,6 +352,25 @@ fn is_system_path(exe: &str) -> bool {
         .any(|p| exe.starts_with(p))
 }
 
+/// An app's self-updater (Squirrel's `ShipIt`, used by Slack and other
+/// Electron apps) swaps the app bundle after the app quits. Stopped half
+/// way, it leaves the vault's copy missing or broken.
+fn is_updater(exe: &str) -> bool {
+    exe.rsplit('/').next() == Some("ShipIt") || exe.contains("/Squirrel.framework/")
+}
+
+/// Before a lock: give a running self-updater on the volume up to `max` to
+/// finish. Returns whether one was waited for.
+pub fn wait_for_updaters(mnt: &Path, max: Duration) -> bool {
+    let start = Instant::now();
+    let mut waited = false;
+    while start.elapsed() < max && users(mnt).iter().any(|p| is_updater(&executable(*p))) {
+        waited = true;
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    waited
+}
+
 /// Ask every process using the volume to quit (SIGHUP for shells,
 /// SIGTERM for the rest: both save and exit), wait up to `grace`, then
 /// SIGKILL the rest, so the volume can be detached. Returns how many were
@@ -404,6 +423,10 @@ mod tests {
             assert!(!is_system_path(exe), "{exe}");
         }
         assert!(is_shell("/bin/zsh") && is_shell("-zsh") && is_shell("bash"));
+        assert!(is_updater(
+            "/x/app/Slack.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt"
+        ));
+        assert!(is_updater("/v/ShipIt") && !is_updater("/v/Slack") && !is_updater("/bin/zsh"));
         assert!(!is_shell("/usr/bin/vim") && !is_shell(""));
     }
 

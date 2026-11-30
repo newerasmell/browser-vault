@@ -927,6 +927,11 @@ impl Store {
         let mnt = self.mountpoint(id);
         let mut terminals = vec![];
         if hdiutil::is_mounted(&mnt) {
+            // The app may have quit to install its update: let it finish
+            // (a half-swapped app would not start next time).
+            if crate::workspace::wait_for_updaters(&mnt, std::time::Duration::from_secs(120)) {
+                crate::trace::emit(&format!("lock {id}: waited for the app's updater"));
+            }
             // A workspace's services first, cleanly (a VM disk, a
             // database), while the shells that may use them still run.
             let n = crate::services::stop_all(&mnt);

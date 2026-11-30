@@ -593,6 +593,28 @@ fn do_unlock(app: &AppHandle, id: &str, secret: Secret) -> CmdResult<Value> {
             ));
             return Err(CmdError::new("app_version_changed"));
         }
+        // Unlocked, but the app is gone (e.g. a self-update cut short, and
+        // no copy outside): keep the vault open so it can be put back
+        // (Settings → Vaults), and say so instead of a generic failure.
+        Err(vault_core::Error::BrowserMissing) => {
+            let generation = st.next_generation();
+            lock(&st.sessions).insert(
+                id.to_string(),
+                Session {
+                    unlocked,
+                    generation,
+                    browser_pid: None,
+                },
+            );
+            let _ = vault_core::lock::spawn_crash_guard(
+                std::process::id(),
+                0,
+                &st.store.mountpoint(id),
+            );
+            lockctl::vaults_changed(app);
+            crate::applog::log(&format!("vault {id}: unlocked, but its app is missing"));
+            return Err(CmdError::new("app_missing"));
+        }
         Err(e) => {
             drop(unlocked);
             let _ = vault_core::lock::lock_vault(&st.store, id);
@@ -711,11 +733,13 @@ pub async fn unlock_group(app: AppHandle, password: String, pin: String) -> CmdR
             // An updated app is not a failed unlock: the vault is open and
             // waits for the user's answer (the unlock window asks).
             let version_changed = r.as_ref().is_err_and(|e| e.code == "app_version_changed");
-            let failed = r.is_err() && !version_changed;
+            let app_missing = r.as_ref().is_err_and(|e| e.code == "app_missing");
+            let failed = r.is_err() && !version_changed && !app_missing;
             results.push(json!({
                 "id": id,
                 "ok": !failed,
                 "versionChanged": version_changed,
+                "appMissing": app_missing,
                 "code": r.err().map(|e| e.code),
             }));
             if failed && index == 0 {

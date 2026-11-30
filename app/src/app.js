@@ -223,7 +223,7 @@ async function viewUnlockGroup() {
       for (const v of group) if (!state[v.id] || state[v.id] === 'wait' || state[v.id] === 'touch') state[v.id] = state[v.id] === 'touch' ? 'fail' : 'skip';
       overlay?.remove(); paintList();
       // Vaults whose app was updated are open: ask about each in its own window.
-      for (const x of r.results) if (x.versionChanged) api('open_window', { view: 'unlock', params: { id: x.id, ask: 'version' } });
+      for (const x of r.results) if (x.versionChanged || x.appMissing) api('open_window', { view: 'unlock', params: { id: x.id, ask: x.appMissing ? 'app_missing' : 'version' } });
       const allOk = r.results.length === group.length && r.results.every((x) => x.ok);
       if (allOk) { pw.value = ''; pin.value = ''; api('close_window'); return; }
       const first = r.results[0];
@@ -309,8 +309,24 @@ async function viewUnlock(params) {
             catch { busy(false); }
           } }, t('ver_open_anyway', { app })))));
     }
-    // Opened by a group unlock for a vault whose app was updated.
+    // The vault is open but its app copy is missing (an update cut short).
+    function appMissing() {
+      const app = BROWSERS[ENGINE[v.browser] ?? v.browser] ?? '';
+      el.replaceChildren(h('div', { class: 'pane-inner version-q' },
+        h('div', { class: 'unlock-head' }, h('div', { class: 'lock-art' }, icon('alert', 'lg')),
+          h('h1', {}, t('app_missing_title', { app }))),
+        h('div', { class: 'callout warn col' }, h('p', {}, t('app_missing_body', { app }))),
+        h('div', { class: 'form' },
+          h('button', { class: 'btn primary block', type: 'button', onclick: async () => {
+            await api('open_window', { view: 'settings', params: { tab: 'vaults' } }); api('close_window');
+          } }, t('app_missing_settings')),
+          h('button', { class: 'btn ghost block', type: 'button', onclick: async () => {
+            await api('lock_vault', { id: v.id }); api('close_window');
+          } }, t('app_missing_lock')))));
+    }
+    // Opened by a group unlock for a vault whose app was updated / is missing.
     if (params.get('ask') === 'version' && !askedVersion) { askedVersion = true; queueMicrotask(versionQuestion); }
+    if (params.get('ask') === 'app_missing' && !askedVersion) { askedVersion = true; queueMicrotask(appMissing); }
 
     async function submit() {
       if (submitBtn.disabled) return;
@@ -333,6 +349,7 @@ async function viewUnlock(params) {
           return;
         }
         if (e?.code === 'app_version_changed') { await versionQuestion(); return; }
+        if (e?.code === 'app_missing') { appMissing(); return; }
         if (['fido_unreachable', 'fido_no_key', 'fido_multiple_keys'].includes(e?.code)) {
           err.textContent = t('err_' + e.code);
           submitBtn.disabled = false; submitBtn.textContent = t('unlock');
